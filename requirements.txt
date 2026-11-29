@@ -81,7 +81,7 @@ protobuf==6.33.5
     # via streamlit
 psutil==7.0.0
     # via src (pyproject.toml)
-pyarrow==23.0.1
+pyarrow==26.0.1
     # via streamlit
 pydeck==0.9.1
     # via streamlit
