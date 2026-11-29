@@ -231,7 +231,7 @@ jobs:
     ##########################################################################
     - name: Set up a Visual Studio shell
       if: steps.package.outputs.cache-hit != 'true' && runner.os == 'Windows'
-      uses: egor-tensin/vs-shell@7710434f30f873ff4ab78184b74cc576a10726d6 # v2.2.3
+      uses: egor-tensin/vs-shell@3b829f5acc8082151a836f5a3a179f69336ae1f2 # v2.3.0
       with:
         arch: x64
 
