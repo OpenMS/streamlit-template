@@ -244,9 +244,10 @@ ui._show_queue_status({'status':st.session_state.state,'job_id':'existing-job','
 @pytest.fixture
 def real_developer_module():
     """Tests that import src.common.common or StreamlitUI under a Streamlit mock
-    leave src.common.developer cached with that mock as its ``st``; StreamlitUI
-    would then read developer mode from the mock. Drop such a stale module so
-    the app below imports it against the real Streamlit."""
+    leave src.common.developer cached with that mock as its ``st`` (and a cached
+    StreamlitUI holding its is_developer); the app would then read developer
+    mode from the mock. Drop such stale modules so the app below imports them
+    against the real Streamlit."""
     import sys
 
     import streamlit
@@ -254,6 +255,10 @@ def real_developer_module():
     cached = sys.modules.get("src.common.developer")
     if cached is not None and getattr(cached, "st", None) is not streamlit:
         sys.modules.pop("src.common.developer")
+    ui = sys.modules.get("src.workflow.StreamlitUI")
+    check = getattr(ui, "is_developer", None)
+    if check is not None and getattr(check, "__globals__", {}).get("st") is not streamlit:
+        sys.modules.pop("src.workflow.StreamlitUI")
 
 
 @pytest.mark.parametrize("developer", [False, True])
