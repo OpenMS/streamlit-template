@@ -115,7 +115,7 @@ streamlit==1.54.0
     # via
     #   src (pyproject.toml)
     #   streamlit-js-eval
-streamlit-js-eval==0.1.7
+streamlit-js-eval==1.0.0
     # via src (pyproject.toml)
 tenacity==9.0.0
     # via
