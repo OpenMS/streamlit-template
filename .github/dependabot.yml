@@ -1,20 +1,46 @@
+# Dependabot for the template and every app made from it (this file reaches the
+# apps through the template sync).
+#
+# How its PRs are merged is in .github/workflows/auto-merge.yml and
+# docs/review-queue.md: a pip update of any size is merged once the required
+# checks pass, an update to a file the app takes from the template is closed in
+# the app (it arrives with the next template sync), and a major GitHub Actions
+# update waits for a person.
 version: 2
 updates:
   - package-ecosystem: "pip"
-    directory: "/"  # Location of your pyproject.toml or requirements.txt
+    directory: "/"
     schedule:
-      interval: "weekly"  # Checks for updates every week
+      interval: "weekly"
     commit-message:
-      prefix: "deps"  # Prefix for pull request titles
-    open-pull-requests-limit: 5  # Limit the number of open PRs at a time
-  # Workflow actions are pinned to commit SHAs; this keeps the pins current.
+      prefix: "deps"
+    # Exact pins (==) are bumped; a lower bound (>=) is raised only when the
+    # new version no longer satisfies it, so ranges do not produce PRs.
+    versioning-strategy: increase-if-necessary
+    # Versions Streamlit itself does not allow (streamlit 1.54: cachetools<7,
+    # pillow<13, watchdog<7). A PR for them can never install; drop an entry
+    # when a Streamlit upgrade lifts the cap.
+    ignore:
+      - dependency-name: "cachetools"
+        versions: [">=7"]
+      - dependency-name: "pillow"
+        versions: [">=13"]
+      - dependency-name: "watchdog"
+        versions: [">=7"]
+    open-pull-requests-limit: 5
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    # Two groups, so the patch and minor updates are merged on their own and a
+    # major one (an input or a runtime that changed) does not hold them back.
     groups:
       github-actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      github-actions-major:
+        patterns: ["*"]
+        update-types: ["major"]
     open-pull-requests-limit: 5
