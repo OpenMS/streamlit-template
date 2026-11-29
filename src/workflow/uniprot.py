@@ -14,6 +14,9 @@ from scripts. It talks to the UniProt REST API
   through a ``.part`` file so a cut-off download never looks finished.
 - ``entry_fasta(accession)`` fetches the FASTA record of one UniProtKB
   entry (an isoform such as ``P0ACF0-2`` too) from ``/uniprotkb/<accession>.fasta``.
+- ``add_entries(accessions, dest)`` appends more entries (a spike-in such as
+  ``UPS_STANDARD``) to a downloaded proteome in one ``/uniprotkb/stream`` request;
+  ``parse_accessions(text)`` reads them from what a user typed.
 
 Requests are throttled: one process sends at most one every ``MIN_INTERVAL``
 seconds, and a 429 or server error is retried (``MAX_TRIES``) after UniProt's
@@ -256,11 +259,83 @@ def entry_fasta(accession: str) -> str:
     return text
 
 
-def fasta_filename(proteome: Proteome, reviewed_only: bool, isoforms: bool) -> str:
+#: The 48 human proteins of the UPS1 and UPS2 standards (Sigma-Aldrich), the
+#: usual spike-in of benchmark datasets, so they can be added to a proteome
+UPS_STANDARD = (
+    "O00762", "O76070", "P00167", "P00441", "P00709", "P00915", "P00918", "P01008",
+    "P01031", "P01112", "P01127", "P01133", "P01344", "P01375", "P01579", "P02144",
+    "P02741", "P02753", "P02768", "P02787", "P02788", "P04040", "P05413", "P06396",
+    "P06732", "P08263", "P08758", "P09211", "P0CG47", "P10145", "P10599", "P10636",
+    "P12081", "P15559", "P16083", "P41159", "P51965", "P55957", "P61626", "P61769",
+    "P62937", "P63165", "P63279", "P68871", "P69905", "P99999", "Q06830", "Q15843",
+)
+
+
+def parse_accessions(text: str) -> List[str]:
+    """The UniProtKB accessions in ``text`` (separated by spaces, commas, semicolons
+    or lines), in order and without repeats. Raises ``ValueError`` naming any
+    word that is not an accession."""
+    words = [w for w in re.split(r"[\s,;]+", text or "") if w]
+    bad = [w for w in words if not ACCESSION.fullmatch(w)]
+    if bad:
+        raise ValueError(
+            "Not UniProt accessions: " + ", ".join(bad[:5]) + (" …" if len(bad) > 5 else "")
+        )
+    return list(dict.fromkeys(words))
+
+
+def entries_query(accessions) -> str:
+    """The UniProtKB query for a list of entries (``accession:A OR accession:B``)."""
+    accessions = list(accessions)
+    if not accessions or not all(ACCESSION.fullmatch(a) for a in accessions):
+        raise ValueError("Give one or more UniProt accessions")
+    return "(" + " OR ".join(f"accession:{a}" for a in accessions) + ")"
+
+
+def add_entries(accessions, dest: Path) -> List[str]:
+    """Append the FASTA records of ``accessions`` to the file ``dest``.
+
+    Fetches them in one request; entries the file already holds are not added
+    twice. Returns the accessions UniProt did not return (unknown or obsolete).
+    Raises ``UniProtError`` when UniProt cannot be reached, leaving ``dest``
+    unchanged.
+    """
+    dest = Path(dest)
+    accessions = list(accessions)
+    try:
+        text = _get("/uniprotkb/stream", {"query": entries_query(accessions), "format": "fasta"}).text
+    except requests.RequestException as e:
+        raise UniProtError(f"The download from UniProt broke off: {e}") from e
+    records = [r for r in re.split(r"(?m)^(?=>)", text) if r.startswith(">")]
+    existing = dest.read_text(encoding="utf-8") if dest.exists() else ""
+    present = set(_RECORD_ACCESSION.findall(existing))
+    found, keep = set(), []
+    for record in records:
+        m = _RECORD_ACCESSION.match(record)
+        acc = m.group(1) if m else ""
+        found.add(acc)
+        if acc not in present:
+            present.add(acc)
+            keep.append(record if record.endswith("\n") else record + "\n")
+    if keep:
+        with open(dest, "a", encoding="utf-8") as f:
+            if existing and not existing.endswith("\n"):
+                f.write("\n")
+            f.writelines(keep)
+    return [a for a in accessions if a not in found and a.split("-")[0] not in found]
+
+
+#: The accession of a FASTA record header (``>sp|P02768|ALBU_HUMAN ...``)
+_RECORD_ACCESSION = re.compile(r"(?m)^>\w+\|([^|\s]+)\|")
+
+
+def fasta_filename(proteome: Proteome, reviewed_only: bool, isoforms: bool, extra: int = 0) -> str:
     organism = re.sub(r"[^A-Za-z0-9]+", "_", proteome.organism).strip("_") or "proteome"
     name = f"{proteome.upid}_{organism}_{'swissprot' if reviewed_only else 'all'}"
     if isoforms:
         name += "_isoforms"
+    if extra:
+        name += f"_plus{extra}"
     return name + ".fasta"
 
 
