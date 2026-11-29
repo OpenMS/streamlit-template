@@ -78,6 +78,33 @@ def test_a_run_measured_again_stays_in_its_group():
     assert [g for _, g, _, _ in got] == ["5x", "5x", "10x", "10x"]
 
 
+def test_a_run_measured_again_beside_its_original_is_a_technical_replicate():
+    names = [f"S_{g}_{n:02d}.mzML" for g in "AB" for n in range(1, 4)]
+    names.append("S_B_03b.mzML")
+    got = {f: (g, r) for f, g, r, _ in _groups(names)}
+    assert got["S_B_03.mzML"] == ("B", 3)
+    assert got["S_B_03b.mzML"] == ("B", 3)
+    assert [got[f"S_B_0{n}.mzML"][1] for n in (1, 2)] == [1, 2]
+    rows = design_rows(names, {}, suggest=True)
+    assert (rows["S_B_03b.mzML"].group, rows["S_B_03b.mzML"].replicate) == ("B", 3)
+    assert rows["S_B_01.mzML"].replicate == 1
+
+
+@pytest.mark.parametrize(
+    "names, groups",
+    [
+        (
+            [f"{c}_R{r}_{t}.mzML" for c in ("ctrl", "drug") for r in (1, 2) for t in ("5h", "10h")],
+            ["ctrl_5h", "ctrl_10h", "ctrl_5h", "ctrl_10h", "drug_5h", "drug_10h", "drug_5h", "drug_10h"],
+        ),
+        # each name its own group: no suggestion, 5h is never a replicate
+        (["ctrl_5h.mzML", "ctrl_10h.mzML", "drug_5h.mzML", "drug_10h.mzML"], []),
+    ],
+)
+def test_time_points_are_not_runs_measured_again(names, groups):
+    assert [g for _, g, _, _ in _groups(names)] == groups
+
+
 @pytest.mark.parametrize(
     "names",
     [

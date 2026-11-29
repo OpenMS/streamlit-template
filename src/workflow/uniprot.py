@@ -37,7 +37,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import requests
 
@@ -129,9 +129,11 @@ def _get(path: str, params: dict, stream: bool = False) -> requests.Response:
             message = "; ".join(response.json().get("messages", []))
         except ValueError:
             pass
-        raise UniProtError(
+        error = UniProtError(
             f"UniProt answered {response.status_code}" + (f": {message}" if message else "")
         )
+        error.status = response.status_code
+        raise error
     return response
 
 
@@ -292,27 +294,47 @@ def entries_query(accessions) -> str:
     return "(" + " OR ".join(f"accession:{a}" for a in accessions) + ")"
 
 
-def add_entries(accessions, dest: Path) -> List[str]:
+def add_entries(accessions, dest: Path) -> Tuple[int, List[str]]:
     """Append the FASTA records of ``accessions`` to the file ``dest``.
 
-    Fetches them in one request; entries the file already holds are not added
-    twice. Returns the accessions UniProt did not return (unknown or obsolete).
-    Raises ``UniProtError`` when UniProt cannot be reached, leaving ``dest``
-    unchanged.
+    Entries are fetched in one request, an isoform (``P10636-8``) on its own,
+    since a search by accession answers with the canonical entry; a record
+    counts for the accession it was asked for only when its header names
+    exactly that accession. Entries the file already holds are not added
+    twice. Returns the number of records appended and the accessions UniProt
+    has no entry for (unknown or obsolete). Raises ``UniProtError`` when
+    UniProt cannot be reached, leaving ``dest`` unchanged.
     """
     dest = Path(dest)
     accessions = list(accessions)
+    entries = [a for a in accessions if "-" not in a]
+    isoforms = [a for a in accessions if "-" in a]
+    records = []
     try:
-        text = _get("/uniprotkb/stream", {"query": entries_query(accessions), "format": "fasta"}).text
+        if entries:
+            text = _get(
+                "/uniprotkb/stream", {"query": entries_query(entries), "format": "fasta"}
+            ).text
+            records += [r for r in re.split(r"(?m)^(?=>)", text) if r.startswith(">")]
+        for accession in isoforms:
+            try:
+                text = _get(f"/uniprotkb/{accession}.fasta", {}).text
+            except UniProtError as e:
+                if getattr(e, "status", None) in (400, 404):
+                    continue  # no such isoform
+                raise
+            records += [r for r in re.split(r"(?m)^(?=>)", text) if r.startswith(">")]
     except requests.RequestException as e:
         raise UniProtError(f"The download from UniProt broke off: {e}") from e
-    records = [r for r in re.split(r"(?m)^(?=>)", text) if r.startswith(">")]
+    asked = set(accessions)
     existing = dest.read_text(encoding="utf-8") if dest.exists() else ""
     present = set(_RECORD_ACCESSION.findall(existing))
     found, keep = set(), []
     for record in records:
         m = _RECORD_ACCESSION.match(record)
         acc = m.group(1) if m else ""
+        if acc not in asked:
+            continue
         found.add(acc)
         if acc not in present:
             present.add(acc)
@@ -322,7 +344,7 @@ def add_entries(accessions, dest: Path) -> List[str]:
             if existing and not existing.endswith("\n"):
                 f.write("\n")
             f.writelines(keep)
-    return [a for a in accessions if a not in found and a.split("-")[0] not in found]
+    return len(keep), [a for a in accessions if a not in found]
 
 
 #: The accession of a FASTA record header (``>sp|P02768|ALBU_HUMAN ...``)

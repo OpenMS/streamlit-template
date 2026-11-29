@@ -41,7 +41,9 @@ ENTRIES = {
     "P02768": ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTFISLL\n",
     "P00915": ">sp|P00915|CAH1_HUMAN Carbonic anhydrase 1\nMASPDWGYDD\n",
     "P0A7V8": ">sp|P0A7V8|RS4_ECOLI 30S ribosomal protein S4\nMARYLGPKLK\n",
+    "P10636": ">sp|P10636|TAU_HUMAN Microtubule-associated protein tau\nMAEPRQEFEV\n",
 }
+ISOFORM = ">sp|P10636-8|TAU_HUMAN Isoform Tau-F of Microtubule-associated protein tau\nMAEPRQEF\n"
 
 
 @pytest.fixture
@@ -86,6 +88,8 @@ def server(monkeypatch):
                            {"x-total-results": str(n)})
             elif url.path == "/uniprotkb/P0A7V8.fasta":
                 self._send(FASTA[True].split(">sp|P0A7W1")[0], "text/plain")
+            elif url.path == "/uniprotkb/P10636-8.fasta":
+                self._send(ISOFORM, "text/plain")
             elif url.path == "/uniprotkb/stream" and "accession:" in query:
                 # Entries by accession: the known ones, in UniProt's order
                 asked = [a for a in query.strip("()").replace("accession:", "").split(" OR ")]
@@ -212,16 +216,28 @@ def test_add_entries(server, tmp_path):
     dest = tmp_path / "db.fasta"
     dest.write_text(FASTA[True])
     # P0A7V8 is in the proteome already, Q99999 is unknown
-    missing = uniprot.add_entries(["P02768", "P0A7V8", "Q99999", "P00915"], dest)
-    assert missing == ["Q99999"]
+    added, missing = uniprot.add_entries(["P02768", "P0A7V8", "Q99999", "P00915"], dest)
+    assert (added, missing) == (2, ["Q99999"])
     text = dest.read_text()
     assert text.startswith(FASTA[True])
     assert text.count(">sp|P0A7V8|") == 1
     assert ">sp|P02768|ALBU_HUMAN" in text and ">sp|P00915|CAH1_HUMAN" in text
     assert text.count(">") == 4
     # Adding them again changes nothing
-    assert uniprot.add_entries(["P02768"], dest) == []
+    assert uniprot.add_entries(["P02768"], dest) == (0, [])
     assert dest.read_text() == text
+
+
+def test_add_entries_fetches_an_isoform_as_itself(server, tmp_path):
+    dest = tmp_path / "db.fasta"
+    added, missing = uniprot.add_entries(["P10636", "P10636-8", "P10636-99"], dest)
+    assert (added, missing) == (2, ["P10636-99"])
+    text = dest.read_text()
+    assert ">sp|P10636|TAU_HUMAN" in text and ">sp|P10636-8|TAU_HUMAN" in text
+    # The isoform alone: the canonical entry is not added in its place
+    other = tmp_path / "iso.fasta"
+    assert uniprot.add_entries(["P10636-8"], other) == (1, [])
+    assert other.read_text() == ISOFORM
 
 
 def test_busy_server_is_retried(server, monkeypatch):

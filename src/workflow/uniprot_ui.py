@@ -199,23 +199,22 @@ def proteome_download(ui, key: str, name: str = "", heading: bool = True, button
             fraction = min(n_entries / count, 1.0) if count else 0.0
             bar.progress(fraction, text=f"{n_entries:,} proteins, {_format_size(n_bytes)}")
 
+        # Written beside the file and moved over it only once complete, so a
+        # failed download never removes a database picked earlier
+        staging = dest.with_name(f".{dest.name}.new")
         try:
-            n_entries = uniprot.download_fasta(query, dest, isoforms=isoforms, progress=progress)
+            n_entries = uniprot.download_fasta(query, staging, isoforms=isoforms, progress=progress)
+            missing = []
+            if extra:
+                bar.progress(1.0, text=f"Adding {len(extra)} more proteins…")
+                added, missing = uniprot.add_entries(extra, staging)
+                n_entries += added
         except uniprot.UniProtError as e:
             bar.empty()
+            staging.unlink(missing_ok=True)
             st.error(str(e))
             return
-        missing = []
-        if extra:
-            bar.progress(1.0, text=f"Adding {len(extra)} more proteins…")
-            try:
-                missing = uniprot.add_entries(extra, dest)
-            except uniprot.UniProtError as e:
-                bar.empty()
-                dest.unlink(missing_ok=True)
-                st.error(str(e))
-                return
-            n_entries += len(extra) - len(missing)
+        staging.replace(dest)
         bar.empty()
         _select(ui, key, dest, target)
         done = f"Added `{filename}` with {n_entries:,} proteins."
