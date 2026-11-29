@@ -4,7 +4,7 @@
 #
 #    pip-compile --output-file=requirements.txt pyproject.toml
 #
-altair==5.5.0
+altair==6.3.0
     # via streamlit
 attrs==25.3.0
     # via
@@ -32,7 +32,7 @@ gitdb==4.0.12
     # via gitpython
 gitpython==3.2.1
     # via streamlit
-idna==3.15
+idna==3.20
     # via requests
 jinja2==3.1.6
     # via
@@ -42,9 +42,9 @@ jsonschema==4.23.0
     # via altair
 jsonschema-specifications==2025.9.1
     # via jsonschema
-kiwisolver==1.4.8
+kiwisolver==1.4.9
     # via matplotlib
-markupsafe==3.0.2
+markupsafe==3.0.3
     # via jinja2
 matplotlib==3.10.1
     # via pyopenms
@@ -75,7 +75,7 @@ pillow==12.3.0
     #   captcha
     #   matplotlib
     #   streamlit
-plotly==5.22.0
+plotly==5.24.1
     # via src (pyproject.toml)
 protobuf==6.33.5
     # via streamlit
@@ -89,7 +89,7 @@ pyopenms==3.6.0
     # via src (pyproject.toml)
 pyopenms-viz==1.0.0
     # via src (pyproject.toml)
-pyparsing==3.2.3
+pyparsing==3.3.3
     # via matplotlib
 python-dateutil==2.9.0.post0
     # via
@@ -109,7 +109,7 @@ rpds-py==2026.9.1
     #   referencing
 six==1.17.0
     # via python-dateutil
-smmap==5.0.2
+smmap==5.0.3
     # via gitdb
 streamlit==1.54.0
     # via

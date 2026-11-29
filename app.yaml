@@ -102,4 +102,6 @@ sync:
     - k8s/overlays/*
     - CLAUDE.app.md
     - conda-requirements.txt
+    - requirements-app.txt
+    - requirements-nodeps.txt
     - dependency-licenses.json
