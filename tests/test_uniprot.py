@@ -36,8 +36,11 @@ YEAST = {"id": "UP000002311", "proteomeType": "Reference proteome",
 YEAST_OTHER = {"id": "UP000032948", "proteomeType": "Other proteome",
                "taxonomy": {"scientificName": "Saccharomyces cerevisiae YJM456", "taxonId": 1294312},
                "proteinCount": 5475}
-# How UniProt's proteome_type query values name a proteome
-PROTEOME_TYPES = {"1": "Reference and representative proteome", "2": "Reference proteome"}
+# What UniProt's proteome_type query values match (the numbers match nothing)
+PROTEOME_TYPES = {
+    "REFERENCE": lambda label: label.lower().startswith("reference"),
+    "NON_REFERENCE": lambda label: not label.lower().startswith("reference"),
+}
 HUMAN = {"id": "UP000005640", "proteomeType": "Reference and representative proteome",
          "taxonomy": {"scientificName": "Homo sapiens", "taxonId": 9606, "commonName": "Human"},
          "proteinCount": 82485}
@@ -84,10 +87,11 @@ def server(monkeypatch):
                 found = list(PROTEOMES)
                 if "Saccharomyces" in query or "559292" in query:
                     found = [YEAST_OTHER, YEAST]
-                types = re.findall(r"proteome_type:(\d)", query)
+                types = re.findall(r"proteome_type:(\w+)", query)
                 if types:
                     found = [p for p in found
-                             if p["proteomeType"] in {PROTEOME_TYPES.get(t) for t in types}]
+                             if any(PROTEOME_TYPES.get(t, lambda _: False)(p["proteomeType"])
+                                    for t in types)]
                 if query == "(human*)":  # a common name is matched in every field
                     found = [HUMAN]
                 if "noth" in query or ("hum" in query and "organism_name" in query):
@@ -136,7 +140,7 @@ def server(monkeypatch):
 
 def test_queries():
     assert uniprot.proteome_query("9606") == \
-        "(organism_id:9606 OR taxonomy_id:9606) AND (proteome_type:1 OR proteome_type:2)"
+        "(organism_id:9606 OR taxonomy_id:9606) AND (proteome_type:REFERENCE)"
     assert uniprot.proteome_query(' Homo "sapiens" ', reference_only=False) == \
         "(organism_name:Homo AND organism_name:sapiens)"
     assert uniprot.proteome_query("E. coli", reference_only=False) == \

@@ -45,9 +45,10 @@ BASE_URL = os.environ.get("UNIPROT_REST_URL", "https://rest.uniprot.org").rstrip
 TIMEOUT = (15, 300)  # connect, read (UniProt starts streaming large proteomes slowly)
 HEADERS = {"User-Agent": "OpenMS-WebApp (https://github.com/OpenMS/streamlit-template)"}
 
-# proteome_type of reference proteomes: 1 is "Reference and representative",
-# 2 is "Reference" alone (baker's yeast S288c, for example)
-REFERENCE_TYPES = ("1", "2")
+# proteome_type query value of reference proteomes, representative or not
+# (UniProt's search field takes REFERENCE, NON_REFERENCE and EXCLUDED; the
+# numbers its responses use match nothing in a query)
+REFERENCE = "REFERENCE"
 
 
 class UniProtError(RuntimeError):
@@ -183,7 +184,7 @@ def proteome_query(text: str, reference_only: bool = True, step: str = "words") 
     else:
         query = "(" + " AND ".join(f"organism_name:{t}" for t in _name_terms(text, step)) + ")"
     if reference_only:
-        query += " AND (" + " OR ".join(f"proteome_type:{t}" for t in REFERENCE_TYPES) + ")"
+        query += f" AND (proteome_type:{REFERENCE})"
     return query
 
 
