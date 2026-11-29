@@ -714,7 +714,9 @@ jobs:
 
       - name: Build SIF from docker-archive
         run: |
-          sudo apptainer build /tmp/openms.sif docker-archive:///tmp/image.tar
+          # setup-apptainer v3 puts apptainer in the tool cache, which sudo's
+          # secure_path does not include, so call it by its full path.
+          sudo "$(command -v apptainer)" build /tmp/openms.sif docker-archive:///tmp/image.tar
           sudo chmod a+r /tmp/openms.sif
 
       - name: Prepare host bind dirs (mountpoint contract)
