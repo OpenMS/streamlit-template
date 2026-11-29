@@ -37,6 +37,8 @@ _REPLICATE = re.compile(
 )
 _TECHNICAL = re.compile(r"^(?:tr|tech|techrep)(\d{1,3})$", re.IGNORECASE)
 _NUMBER = re.compile(r"^\d{1,3}$")
+# A run measured again: its number with a letter (12b, 03a), never a fold (5x)
+_REINJECTED = re.compile(r"^(\d{1,3})[a-wyzA-WYZ]$")
 _LETTERS_NUMBER = re.compile(r"^([A-Za-z]+?)(\d{1,3})$")
 
 
@@ -160,6 +162,8 @@ def _parse(name: str, split_letters: bool) -> _Parsed:
             kept.append(t)
     if replicate is None and len(kept) > 1 and _NUMBER.match(kept[-1]):
         replicate = int(kept.pop())
+    elif replicate is None and len(kept) > 1 and _REINJECTED.match(kept[-1]):
+        replicate = int(_REINJECTED.match(kept.pop()).group(1))
     elif replicate is None and split_letters and kept:
         m = _LETTERS_NUMBER.match(kept[-1])
         if m:
@@ -209,7 +213,8 @@ def suggest_groups(files: Sequence[str]) -> List[Suggestion]:
     Separators are ``_``, ``-``, ``.`` and spaces. A token such as ``R2``,
     ``rep2`` or ``BR2`` is the replicate, ``F3`` or ``frac3`` the fraction,
     ``TR1`` a technical replicate (left out); otherwise a short number at the
-    end is the replicate. Tokens all names share are left out of the group
+    end is the replicate, also with a letter that marks a run measured
+    again (``12b``). Tokens all names share are left out of the group
     name, and so are numbers or dates found in one name only. Returns an
     empty list when the names show no grouping (fewer than two groups, or
     no group with two files).

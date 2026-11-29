@@ -66,6 +66,18 @@ def test_replicates_are_counted_when_names_do_not_number_them():
     ]
 
 
+def test_a_run_measured_again_stays_in_its_group():
+    names = [f"112015-Standard-{g}-{n:02d}.raw" for g in "AB" for n in range(1, 4)]
+    names[-1] = "112015-Standard-B-03b.raw"
+    got = _groups(names)
+    assert [(g, r) for _, g, r, _ in got] == [
+        ("A", 1), ("A", 2), ("A", 3), ("B", 1), ("B", 2), ("B", 3),
+    ]
+    # a fold is a group, not a run measured again
+    got = _groups(["d_5x_1.mzML", "d_5x_2.mzML", "d_10x_1.mzML", "d_10x_2.mzML"])
+    assert [g for _, g, _, _ in got] == ["5x", "5x", "10x", "10x"]
+
+
 @pytest.mark.parametrize(
     "names",
     [
