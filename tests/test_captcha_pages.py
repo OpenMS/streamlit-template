@@ -33,6 +33,7 @@ def test_quickstart_and_documentation_skip_captcha():
 
 
 def test_workflow_page_still_asks(monkeypatch, tmp_path):
+    monkeypatch.delenv("CAPTCHA_ENABLED", raising=False)
     app = _online("content/topp_workflow_parameter.py", monkeypatch, tmp_path)
     app.run(timeout=30)
     assert not app.exception
