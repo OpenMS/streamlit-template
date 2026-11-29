@@ -198,9 +198,16 @@ SHELL ["mamba", "run", "-n", "streamlit-env", "/bin/bash", "-c"]
 RUN pip install /pyopenms-wheel/*.whl && rm -rf /pyopenms-wheel
 
 # Install other dependencies (excluding pyopenms)
-COPY requirements.txt ./requirements.txt
+COPY requirements.txt requirements-app.tx[t] requirements-nodeps.tx[t] ./
 RUN grep -Ev '^pyopenms([=<>!~].*)?$' requirements.txt > requirements_cleaned.txt && mv requirements_cleaned.txt requirements.txt
-RUN pip install -r requirements.txt
+# The app's own Python packages, in its optional requirements-app.txt (it owns
+# that file, so template syncs never touch it), resolved together with
+# requirements.txt. Packages whose own pins conflict with the app's (numpy<2
+# next to pyOpenMS 3.6, for example) go one per line in its optional
+# requirements-nodeps.txt and are installed without their dependencies;
+# requirements.txt or requirements-app.txt lists those they need.
+RUN pip install -r requirements.txt $([ -f requirements-app.txt ] && echo -r requirements-app.txt)
+RUN if [ -f requirements-nodeps.txt ]; then pip install --no-deps -r requirements-nodeps.txt; fi
 
 WORKDIR /
 RUN mkdir openms

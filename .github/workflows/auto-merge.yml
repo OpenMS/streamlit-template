@@ -63,7 +63,8 @@ jobs:
           default = ["app.yaml", "app.py", "settings.json", "default-parameters.json",
                      "presets.json", "parameter-names.json", "contributors.json", "README.md", "content/*",
                      "src/Workflow.py",
-                     "src/python-tools/*", "example-data/*", "assets/*", "k8s/overlays/*"]
+                     "src/python-tools/*", "example-data/*", "assets/*", "k8s/overlays/*",
+                     "requirements-app.txt", "requirements-nodeps.txt"]
           spec = yaml.safe_load(open("app.yaml", encoding="utf-8")) or {}
           sync = spec.get("sync") or {}
           owned = sync["app_owned"] if "app_owned" in sync else default

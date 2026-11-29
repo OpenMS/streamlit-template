@@ -27,7 +27,8 @@ jobs:
       run: |
         python -m venv myenv
         call myenv\Scripts\activate.bat   
-        pip install -r requirements.txt
+        if exist requirements-app.txt (pip install -r requirements.txt -r requirements-app.txt) else (pip install -r requirements.txt)
+        if exist requirements-nodeps.txt pip install --no-deps -r requirements-nodeps.txt
         pip install pyinstaller   
         
     - name: Check if myenv is activated

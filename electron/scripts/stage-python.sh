@@ -8,6 +8,9 @@
 # extension in place, and it ships tkinter (the local file dialog).
 #
 #   stage-python.sh <python minor version, e.g. 3.11> <out dir> <requirements.txt>
+# requirements-app.txt beside the requirements file (the app's own packages)
+# is resolved together with it; requirements-nodeps.txt there is installed
+# with --no-deps.
 # Needs gh (GH_TOKEN). PBS_RELEASE pins a python-build-standalone release tag
 # (default: the latest release).
 set -euo pipefail
@@ -45,7 +48,13 @@ mv "$dl/python" "$dest"
 if [[ $triple == *windows* ]]; then py="$dest/python.exe"; else py="$dest/bin/python3"; fi
 echo "Staged $asset as $dest"
 
-"$py" -m pip install --upgrade --no-warn-script-location --disable-pip-version-check -r "$requirements"
+reqdir="$(dirname "$requirements")"
+reqs=(-r "$requirements")
+[[ -f $reqdir/requirements-app.txt ]] && reqs+=(-r "$reqdir/requirements-app.txt")
+"$py" -m pip install --upgrade --no-warn-script-location --disable-pip-version-check "${reqs[@]}"
+if [[ -f $reqdir/requirements-nodeps.txt ]]; then
+  "$py" -m pip install --no-deps --no-warn-script-location --disable-pip-version-check -r "$reqdir/requirements-nodeps.txt"
+fi
 
 # DuckDB's extension wheels (pulled in by some dependencies) append DuckDB's
 # own signature to a Mach-O file, which codesign rejects ("main executable

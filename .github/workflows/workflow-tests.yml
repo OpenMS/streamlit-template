@@ -39,7 +39,8 @@ jobs:
       name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
+        pip install -r requirements.txt $([ -f requirements-app.txt ] && echo -r requirements-app.txt)
+        [ ! -f requirements-nodeps.txt ] || pip install --no-deps -r requirements-nodeps.txt
         pip install pytest
     - if: steps.gate.outputs.run == 'true'
       name: Running test cases
