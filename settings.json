@@ -27,6 +27,9 @@
     "contributors": {
         "enabled": true
     },
+    "captcha": {
+        "enabled": true
+    },
     "online_deployment": false,
     "enable_workspaces": true,
     "test": true,
