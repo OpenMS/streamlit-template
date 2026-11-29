@@ -195,12 +195,11 @@ def _parse_all(names: Sequence[str], split_letters: bool) -> List[_Parsed]:
 def _replicates_from_names(parsed: List[_Parsed]) -> bool:
     """Whether the replicates read from the names can be kept: every run has
     one and no two runs share replicate and fraction, except a run measured
-    again (12b), which is a technical replicate of the run it repeats."""
+    again (12b, 12c), which is a technical replicate of the run it repeats."""
     if any(p.replicate is None for p in parsed):
         return False
     plain = [(p.replicate, p.fraction or 1) for p in parsed if not p.reinjected]
-    again = [(p.replicate, p.fraction or 1) for p in parsed if p.reinjected]
-    return len(set(plain)) == len(plain) and len(set(again)) == len(again)
+    return len(set(plain)) == len(plain)
 
 
 def _drop_identifiers(parsed: List[_Parsed]) -> None:

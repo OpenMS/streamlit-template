@@ -90,6 +90,15 @@ def test_a_run_measured_again_beside_its_original_is_a_technical_replicate():
     assert rows["S_B_01.mzML"].replicate == 1
 
 
+def test_a_run_measured_several_times_keeps_its_replicate():
+    names = ["S_A_01.mzML", "S_A_02.mzML", "S_A_03.mzML",
+             "S_B_01.mzML", "S_B_03.mzML", "S_B_03b.mzML", "S_B_03c.mzML", "S_B_04.mzML"]
+    got = {f: (g, r) for f, g, r, _ in _groups(names)}
+    assert [got[f] for f in names[3:]] == [("B", 1), ("B", 3), ("B", 3), ("B", 3), ("B", 4)]
+    rows = design_rows(names, {}, suggest=True)
+    assert [rows[f].replicate for f in names[3:]] == [1, 3, 3, 3, 4]
+
+
 @pytest.mark.parametrize(
     "names, groups",
     [
