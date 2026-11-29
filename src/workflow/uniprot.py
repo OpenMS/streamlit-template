@@ -45,7 +45,10 @@ BASE_URL = os.environ.get("UNIPROT_REST_URL", "https://rest.uniprot.org").rstrip
 TIMEOUT = (15, 300)  # connect, read (UniProt starts streaming large proteomes slowly)
 HEADERS = {"User-Agent": "OpenMS-WebApp (https://github.com/OpenMS/streamlit-template)"}
 
-REFERENCE = "1"  # proteome_type of reference proteomes
+# proteome_type query value of reference proteomes, representative or not
+# (UniProt's search field takes REFERENCE, NON_REFERENCE and EXCLUDED; the
+# numbers its responses use match nothing in a query)
+REFERENCE = "REFERENCE"
 
 
 class UniProtError(RuntimeError):
