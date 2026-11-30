@@ -24,14 +24,17 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
-permissions:
-  contents: write
-  pull-requests: write
+# Each job asks for what it uses: scope reads the PR's files and may close
+# it, merge turns on auto-merge.
+permissions: {}
 
 jobs:
   scope:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     outputs:
       owner: ${{ steps.scope.outputs.owner }}
     env:
@@ -97,6 +100,9 @@ jobs:
     needs: scope
     if: needs.scope.outputs.owner == 'app'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       PR_URL: ${{ github.event.pull_request.html_url }}
