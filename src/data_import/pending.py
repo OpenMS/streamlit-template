@@ -79,6 +79,19 @@ def pending_items(workflow_dir) -> List[dict]:
     return pending
 
 
+def _item_paths(workflow_dir) -> Dict[str, str]:
+    """Path -> item id of every named item of the last import, whether it is
+    still downloading, done or failed."""
+    request = _request(job_dir(workflow_dir))
+    targets = request.get("targets") or {}
+    paths = {}
+    for item in request.get("items") or []:
+        target = targets.get(item.get("target"))
+        if item.get("dest_name") and target and item.get("id"):
+            paths[str(Path(target["dir"], item["dest_name"]))] = item["id"]
+    return paths
+
+
 def pending_files(workflow_dir, key: Optional[str] = None) -> List[str]:
     """Paths of the files still downloading, of upload ``key`` or of all."""
     return [p["path"] for p in pending_items(workflow_dir) if key is None or p["key"] == key]
@@ -96,11 +109,26 @@ def _paths_in(value) -> Iterable[str]:
 
 
 def awaited(workflow_dir, params: dict) -> List[str]:
-    """The files still downloading that ``params`` (a workflow's settings) use."""
-    pending = set(pending_files(workflow_dir))
-    if not pending:
+    """The files of the last import that ``params`` (a workflow's settings)
+    use and that have not arrived: still downloading, failed, or left
+    unfinished when the import ended. A run waits for them (or names why
+    they are missing) instead of starting without them."""
+    items = _item_paths(workflow_dir)
+    if not items:
         return []
-    return list(dict.fromkeys(p for p in _paths_in(params) if p in pending))
+    pending = set(pending_files(workflow_dir))
+    status = job.read_status(job_dir(workflow_dir))
+    imported = {e.get("id") for e in status.get("imported", [])}
+    failed = set(status.get("failed") or {})
+
+    def not_arrived(path):
+        if path in pending or items[path] in failed:
+            return True
+        return items[path] not in imported and not Path(path).exists()
+
+    return list(dict.fromkeys(
+        p for p in _paths_in(params) if p in items and not_arrived(p)
+    ))
 
 
 def wait_for(
@@ -121,14 +149,17 @@ def wait_for(
     missing: Dict[str, str] = {}
     started = time.monotonic()
     directory = job_dir(workflow_dir)
-    ids = {p["path"]: p["id"] for p in pending_items(workflow_dir)}
+    ids = _item_paths(workflow_dir)
     while waiting:
         still = set(pending_files(workflow_dir))
+        failed = job.read_status(directory).get("failed") or {}
         for path in list(waiting):
             if path in still:
                 continue
             waiting.remove(path)
-            if Path(path).exists():
+            # A failed download counts as missing even when an older file of
+            # the same name is still there.
+            if ids.get(path) not in failed and Path(path).exists():
                 log(f"Downloaded {Path(path).name}")
                 on_arrived(path)
             else:

@@ -581,7 +581,9 @@ class StreamlitUI(DescribeMixin):
                 use_container_width=True,
                 key=f"remove-files-{key}",
             ):
-                shutil.rmtree(files_dir)
+                # Only files still downloading: the folder may not exist yet.
+                if files_dir.exists():
+                    shutil.rmtree(files_dir)
                 save_folders(self.workflow_dir, key, {})
                 if key in self.params:
                     del self.params[key]
@@ -1265,7 +1267,9 @@ class StreamlitUI(DescribeMixin):
                 else (value if value in options else None)
             )
             self.params[key] = st.session_state[widget]
-        if upload is None and not Path(self.workflow_dir, "input-files", key).exists():
+        if upload is None and not options and not Path(
+            self.workflow_dir, "input-files", key
+        ).exists():
             st.warning(f"No **{name}** files!")
             return
         if (key in self.params.keys()) and isinstance(self.params[key], list):

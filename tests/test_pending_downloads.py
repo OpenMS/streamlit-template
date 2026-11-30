@@ -41,6 +41,21 @@ def _running_import(tmp_path, names=("a.mzML", "b.mzML")):
     return tmp_path / "wf", Path(targets["mzML-files"]["dir"]), items
 
 
+def _after_awaited(monkeypatch):
+    """An event set once the run has looked up the files it waits for, so a
+    test delivers them only after the run knows it is waiting."""
+    looked_up = threading.Event()
+    original = pending.awaited
+
+    def awaited(*args, **kwargs):
+        result = original(*args, **kwargs)
+        looked_up.set()
+        return result
+
+    monkeypatch.setattr(pending, "awaited", awaited)
+    return looked_up
+
+
 def test_assign_names_strips_gz_and_makes_names_unique(tmp_path):
     targets = _targets(tmp_path)
     items = [
@@ -147,12 +162,13 @@ class _Executor:
         self.progress = RunProgress(workflow_dir)
 
 
-def test_a_run_waits_for_its_files_as_its_first_step(tmp_path):
+def test_a_run_waits_for_its_files_as_its_first_step(tmp_path, monkeypatch):
     wf, folder, _ = _running_import(tmp_path, names=("a.mzML",))
     target = folder / "a.mzML"
+    looked_up = _after_awaited(monkeypatch)
 
     def deliver():
-        time.sleep(0.1)
+        assert looked_up.wait(5)
         target.write_text("data")
         status = job.read_status(pending.job_dir(wf))
         status["imported"] = [{"id": "id0", "name": "a.mzML", "key": "mzML-files"}]
@@ -173,11 +189,12 @@ def test_a_run_waits_for_its_files_as_its_first_step(tmp_path):
     assert any("All 1 file(s) downloaded" in line for line in logger.lines)
 
 
-def test_a_run_fails_naming_the_files_that_did_not_arrive(tmp_path):
+def test_a_run_fails_naming_the_files_that_did_not_arrive(tmp_path, monkeypatch):
     wf, folder, _ = _running_import(tmp_path, names=("a.mzML",))
+    looked_up = _after_awaited(monkeypatch)
 
     def fail():
-        time.sleep(0.1)
+        assert looked_up.wait(5)
         status = job.read_status(pending.job_dir(wf))
         status["failed"] = {"id0": "HTTP 404"}
         job.write_status(pending.job_dir(wf), status)
@@ -219,3 +236,24 @@ def test_badge_summary():
     assert info["done"] == 3 and info["total"] == 3
     assert info["active"] == ["a.raw"] and info["imported"] == 1 and info["errors"] == 1
     assert _size(512) == "512 B" and _size(1536) == "1.5 KB"
+
+
+def test_awaited_includes_files_whose_download_failed(tmp_path):
+    wf, folder, _ = _running_import(tmp_path)
+    status = job.read_status(pending.job_dir(wf))
+    status["failed"] = {"id0": "HTTP 404"}
+    status["state"] = "finished"
+    job.write_status(pending.job_dir(wf), status)
+    params = {"mzML-files": [str(folder / "a.mzML")]}
+    assert pending.awaited(wf, params) == [str(folder / "a.mzML")]
+
+
+def test_a_failed_download_over_an_old_file_is_reported(tmp_path):
+    wf, folder, _ = _running_import(tmp_path, names=("a.mzML",))
+    (folder / "a.mzML").write_text("an older copy")
+    status = job.read_status(pending.job_dir(wf))
+    status["failed"] = {"id0": "HTTP 404"}
+    status["state"] = "finished"
+    job.write_status(pending.job_dir(wf), status)
+    missing = pending.wait_for(wf, [str(folder / "a.mzML")], poll=0.01, timeout=1)
+    assert missing == {str(folder / "a.mzML"): "HTTP 404"}

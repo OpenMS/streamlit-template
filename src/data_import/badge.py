@@ -56,7 +56,8 @@ def import_badge(workspace) -> None:
         running = pending.running_imports(workspace)
     except OSError:
         return
-    seen = st.session_state.setdefault(SEEN_KEY, [])
+    # Kept per workspace, so another workspace never shows this one's imports.
+    seen = st.session_state.setdefault(SEEN_KEY, {}).setdefault(str(workspace), [])
     for folder in running:
         if str(folder) not in seen:
             seen.append(str(folder))
@@ -66,7 +67,8 @@ def import_badge(workspace) -> None:
         _badge(tuple(seen))
 
 
-# Set while the badge shows a running import, so its end reruns the page once.
+# The imports the badge last showed running, so each one's end reruns the
+# page once.
 LIVE_KEY = "_import-badge-live"
 
 
@@ -79,17 +81,20 @@ def _badge(folders: tuple) -> None:
     # Drawn into one slot: its content is replaced as a whole, also while a
     # page's own script is still running (the Run page polls), where elements
     # no longer drawn would otherwise stay until the script ends.
+    ended = [f for f, s in statuses if not job.is_running(s)]
     slot = st.empty()
-    if live:
-        st.session_state[LIVE_KEY] = True
-        with slot.container():
-            _live(live)
-        return
-    if st.session_state.pop(LIVE_KEY, False):
-        # Ended: run the page again, so file lists show the files as there.
+    was_live = set(st.session_state.get(LIVE_KEY) or ())
+    now_live = {str(f) for f, _ in live}
+    st.session_state[LIVE_KEY] = sorted(now_live)
+    if was_live - now_live:
+        # An import ended: run the page again, so file lists show its files
+        # as there.
         st.rerun(scope="app")
     with slot.container():
-        _outcome([f for f, _ in statuses])
+        if live:
+            _live(live)
+        if ended:
+            _outcome(ended)
 
 
 def _live(statuses) -> None:
@@ -137,7 +142,7 @@ def _outcome(folders) -> None:
         c1.caption(detail + (f" · {_label(folder)}" if len(folders) > 1 else ""))
         if c2.button("", key=f"_import-badge-close-{folder.name}", type="tertiary",
                      icon=":material/close:", help="Close"):
-            seen = st.session_state.get(SEEN_KEY, [])
-            if str(folder) in seen:
-                seen.remove(str(folder))
+            for seen in st.session_state.get(SEEN_KEY, {}).values():
+                if str(folder) in seen:
+                    seen.remove(str(folder))
             st.rerun()

@@ -475,6 +475,12 @@ class WorkflowManager:
                 if results_dir.exists():
                     shutil.rmtree(results_dir)
                 results_dir.mkdir(parents=True)
+            # The same first step as tasks.execute_workflow: wait for the
+            # selected files an import is still downloading.
+            from src.workflow.tasks import _wait_for_downloads
+            _wait_for_downloads(
+                Path(self.workflow_dir), self.params, self.logger, self.executor
+            )
             success = self.execution()
             if success:
                 self.logger.log("WORKFLOW FINISHED")
