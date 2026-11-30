@@ -245,13 +245,16 @@ class _Job:
         self.cancel_file = Path(job_dir, "cancel")
         self._cancel_checked, self._cancelled = 0.0, False
         self.cleared = set()
-        self.used_names = set()
+        # Names given when the import started are taken from the start, so
+        # a file unpacked from an archive never replaces one of them.
+        self.used_names = {(i["target"], i["dest_name"].lower()) for i in items if i.get("dest_name")}
         self.item_bytes = {item["id"]: 0 for item in items}
         self.status = {
             "state": "running", "pid": os.getpid(), "started": time.time(), "heartbeat": time.time(),
             "total_items": len(items), "done_items": 0,
             "bytes_total": sum(int(i.get("size") or 0) for i in items), "bytes_done": 0,
             "active": {}, "retry": "", "imported": [], "skipped": [], "errors": [],
+            "failed": {},
         }
 
     def cancelled(self) -> bool:
@@ -271,9 +274,11 @@ class _Job:
         while not stop.wait(HEARTBEAT_SECONDS):
             self.save()
 
-    def place(self, path: Path, key: str) -> Path:
+    def place(self, path: Path, key: str, name: Optional[str] = None) -> Path:
         """Move ``path`` into the upload folder ``key``; replaces a file of the
-        same name, and the example files the folder holds while it is empty."""
+        same name, and the example files the folder holds while it is empty.
+        ``name`` is the name given when the import started
+        (``pending.assign_names``), which file selection shows already."""
         target = self.targets[key]
         directory = Path(target["dir"])
         with self.lock:
@@ -289,13 +294,16 @@ class _Job:
                 if present and all(_is_copy(p, examples.get(p.name)) for p in present):
                     for p in present:
                         p.unlink(missing_ok=True)
-            name = path.name
-            stem, dot, ext = name.partition(".")
-            n = 2
-            while (key, name.lower()) in self.used_names:
-                name = f"{stem}_{n}{dot}{ext}"
-                n += 1
-            self.used_names.add((key, name.lower()))
+            if not name:
+                # Not named in advance (a file unpacked from an archive):
+                # a name taken in this import gets _2, _3.
+                name = path.name
+                stem, dot, ext = name.partition(".")
+                n = 2
+                while (key, name.lower()) in self.used_names:
+                    name = f"{stem}_{n}{dot}{ext}"
+                    n += 1
+                self.used_names.add((key, name.lower()))
         dest = Path(directory, name)
         if dest.is_dir():
             shutil.rmtree(dest)
@@ -377,7 +385,7 @@ class _Job:
                     if not path.exists():
                         self.fetch(item, f, path, base=done)
                     done += f.get("size") or path.stat().st_size
-                self.record(item, self.place(folder, item["target"]))
+                self.record(item, self.place(folder, item["target"], item.get("dest_name")))
             elif item["kind"] == "archive":
                 archive = self.fetch(item, item["files"][0], Path(work, item["name"]))
                 unpacked = Path(work, "unpacked")
@@ -397,7 +405,7 @@ class _Job:
                 path = self.fetch(item, item["files"][0], Path(work, item["name"]))
                 if _strip_gz(path.name) != path.name:
                     path = _gunzip(path)
-                self.record(item, self.place(path, item["target"]))
+                self.record(item, self.place(path, item["target"], item.get("dest_name")))
             shutil.rmtree(work, ignore_errors=True)
             _log(self.job_dir, f"{item['path']}: imported")
         except Cancelled:
@@ -405,6 +413,7 @@ class _Job:
         except Exception as e:  # keep going with the other items
             with self.lock:
                 self.status["errors"].append(f"{item['name']}: {e}")
+                self.status["failed"][item["id"]] = str(e)
             _log(self.job_dir, f"{item['path']}: ERROR {e}")
         finally:
             with self.lock:
@@ -472,8 +481,11 @@ def run_import(job_dir: str, items: List[dict], targets: Dict[str, dict], guard:
 
 def start_import(job_dir, items, targets, **kwargs) -> None:
     """Start ``run_import`` in its own process; remembers the request for a restart."""
+    from src.data_import.pending import assign_names
+
     job_dir = Path(job_dir)
     job_dir.mkdir(parents=True, exist_ok=True)
+    items = assign_names([i for i in items if i.get("target")], targets)
     request = {"items": items, "targets": targets, **kwargs}
     with open(Path(job_dir, "request.json"), "w", encoding="utf-8") as f:
         json.dump(request, f)
@@ -481,7 +493,7 @@ def start_import(job_dir, items, targets, **kwargs) -> None:
     Path(job_dir, "import.log").unlink(missing_ok=True)
     write_status(job_dir, {"state": "running", "heartbeat": time.time(), "starting": True,
                            "total_items": len(items), "done_items": 0, "bytes_total": 0,
-                           "bytes_done": 0, "active": {}, "imported": [], "errors": []})
+                           "bytes_done": 0, "active": {}, "imported": [], "errors": [], "failed": {}})
     process = multiprocessing.Process(target=run_import, args=(str(job_dir), items, targets),
                                       kwargs=kwargs, daemon=False)
     process.start()
