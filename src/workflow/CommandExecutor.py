@@ -921,13 +921,14 @@ class CommandExecutor:
                         0,
                     )
                     attempts.append((fallback, self.FALLBACK + self._reader_label(fallback)))
-            if todo:
-                for i in todo:
-                    self.logger.log(f"ERROR: Could not convert {Path(batch[i][1]).name} to mzML.", 0)
-                return False
-            for i, (_, f, out) in enumerate(batch):
+            for i in todo:
+                self.logger.log(f"ERROR: Could not convert {Path(batch[i][1]).name} to mzML.", 0)
+            # Files that converted are kept even when another one failed, so a
+            # second start converts only the failed ones.
+            for i in sorted(labels):
+                _, f, out = batch[i]
                 os.replace(tmps[i], out)
                 Path(out_dir, f".{out.name}.reader").write_text(labels[i], encoding="utf-8")
                 # The report follows the mzML back to the file it came from
                 self.progress.record_alias(str(out), str(tmps[i]))
-        return True
+        return not todo
