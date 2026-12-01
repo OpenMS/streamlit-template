@@ -31,7 +31,7 @@ ROOT_CONTAINERS = {
 APP_USER = 1000
 
 
-def _pods():
+def _base_pods():
     for path in sorted(BASE.glob("*.yaml")):
         for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
             if not doc or doc.get("kind") not in ("Deployment", "CronJob"):
@@ -43,13 +43,13 @@ def _pods():
 
 
 def _containers():
-    for pod_name, pod in _pods():
+    for pod_name, pod in _base_pods():
         file_name = pod_name.split(":")[0]
         for container in pod.get("initContainers", []) + pod["containers"]:
             yield f"{file_name}:{container['name']}", container
 
 
-PODS = list(_pods())
+PODS = list(_base_pods())
 CONTAINERS = list(_containers())
 
 
