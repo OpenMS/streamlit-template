@@ -16,7 +16,7 @@ cachetools==5.5.2
     # via streamlit
 captcha==0.7.1
     # via src (pyproject.toml)
-certifi==2026.10.23
+certifi==2026.11.20
     # via requests
 charset-normalizer==3.4.3
     # via requests
