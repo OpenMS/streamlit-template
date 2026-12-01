@@ -81,3 +81,36 @@ def test_no_progress_still_takes_its_place(tmp_path, monkeypatch):
     at.run()
     assert not at.exception
     assert len(at.main.children) == 1
+
+
+def test_calls_of_one_tool_share_one_timer(tmp_path, monkeypatch):
+    """A tool run file by file (one call each) is one step: its timer runs
+    from the first call's start and its list holds every call's file."""
+    monkeypatch.setenv("PANEL_WORKFLOW_DIR", str(tmp_path))
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    now = time.time()
+
+    def call(name, started, ended):
+        return {
+            "tool": "FileConverter", "started": started, "ended": ended, "threads": 2,
+            "parallel": 1, "sample": None,
+            "files": [{"name": name, "status": "done" if ended else "running",
+                       "started": started, "ended": ended}],
+        }
+
+    first = {**call("x.mzML", now - 400, now - 390), "tool": "DecoyDatabase"}
+    steps = [first, call("a.raw", now - 300, now - 200), call("b.raw", now - 200, now - 100),
+             call("c.raw", now - 100, None)]
+    (logs / "progress.json").write_text(json.dumps({"started": now - 400, "steps": steps}))
+    (logs / "all.log").write_text("")
+    at = AppTest.from_function(_script)
+    at.run()
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "step 2: **FileConverter**" in text
+    assert all(name in text for name in ("a.raw", "b.raw", "c.raw"))
+    bar = at.get("progress")[0].proto.text
+    assert "2 of 3 files done" in bar or "running file 3 of 3" in bar
+    assert "5:0" in bar  # 300 s since the first call started, not 100 s
+    assert "DecoyDatabase" in at.caption[0].value

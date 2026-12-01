@@ -3303,7 +3303,11 @@ class StreamlitUI(DescribeMixin):
         if not state.get("steps"):
             return
         now = time.time()
-        step = state["steps"][-1]
+        # Consecutive calls of one tool (one call per file, or several
+        # instances run one after another) are one step with one timer,
+        # from the first call's start, and one list of their files.
+        steps = self._merged_steps(state["steps"])
+        step = steps[-1]
         files = step["files"]
         n = len(files)
         finished = sum(f["status"] in (DONE, FAILED) for f in files)
@@ -3312,7 +3316,7 @@ class StreamlitUI(DescribeMixin):
             head, bar, tool, file_list, caption = self._progress_slots()
             head.markdown(
                 f"**Elapsed {format_duration(now - state['started'])}** · "
-                f"step {len(state['steps'])}: **{step['tool']}**"
+                f"step {len(steps)}: **{step['tool']}**"
                 + ("" if step["ended"] is None else " finished")
             )
             # A step without commands (e.g. the workflow's own processing) has no files
@@ -3353,7 +3357,7 @@ class StreamlitUI(DescribeMixin):
                 if left_out:
                     lines.append(f":gray[{left_out_line(left_out)}]")
                 file_list.markdown("  \n".join(lines))
-            earlier = state["steps"][:-1]
+            earlier = steps[:-1]
             if earlier:
                 caption.caption("Done: " + " · ".join(self._step_summary(s) for s in self._merged_steps(earlier)))
 
