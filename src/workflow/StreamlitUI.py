@@ -1157,7 +1157,13 @@ class StreamlitUI(DescribeMixin):
                 # Only make files available that still exist
                 options += [f for f in external_files_list if f and os.path.exists(f)]
         if downloading:
-            options = list(dict.fromkeys(options + self._downloading(key)))
+            # The import names its files by absolute path, the folder listing
+            # may not: a file is listed once however its path is written.
+            listed = {os.path.abspath(f) for f in options}
+            options = options + [
+                f for f in dict.fromkeys(self._downloading(key))
+                if os.path.abspath(f) not in listed
+            ]
         return options
 
     def _downloading(self, key) -> List[str]:

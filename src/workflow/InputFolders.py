@@ -78,26 +78,46 @@ def save_folders(workflow_dir: Union[str, Path], key: str, folders: Dict[str, st
         for f, d in folders.items()
         if d is not None and str(d).strip()
     }
-    path = folders_path(workflow_dir)
     with _LOCK:
         data = _load_all(workflow_dir)
         if clean:
             data[key] = dict(sorted(clean.items()))
         else:
             data.pop(key, None)
-        if data:
-            # Written whole, then moved in place: a reader never sees half a file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump(data, handle, indent=2)
-                os.replace(tmp, path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-        elif path.exists():
-            path.unlink()
+        _store(workflow_dir, data)
+
+
+def add_to_folder(workflow_dir: Union[str, Path], key: str, names: Sequence[str],
+                  folder: str) -> None:
+    """Put the files ``names`` of upload ``key`` in ``folder``, keeping the
+    folders of the other files (an import labels the files it brings)."""
+    folder = str(folder or "").strip()
+    names = [_name(n) for n in names if n]
+    if not folder or not names:
+        return
+    with _LOCK:
+        data = _load_all(workflow_dir)
+        current = data.get(key) if isinstance(data.get(key), dict) else {}
+        current = {**current, **{n: folder for n in names}}
+        data[key] = dict(sorted(current.items()))
+        _store(workflow_dir, data)
+
+
+def _store(workflow_dir, data: dict) -> None:
+    path = folders_path(workflow_dir)
+    if data:
+        # Written whole, then moved in place: a reader never sees half a file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    elif path.exists():
+        path.unlink()
 
 
 def rename_folder(workflow_dir, key: str, old: str, new: str) -> None:

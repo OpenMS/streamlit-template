@@ -44,6 +44,7 @@ def summary(status: dict) -> dict:
         "active": [str(a) for a in (status.get("active") or {}).values()],
         "imported": len(status.get("imported") or []),
         "errors": len(status.get("errors") or []),
+        "retrying": len(status.get("retrying") or {}),
         "state": status.get("state"),
     }
 
@@ -115,6 +116,9 @@ def _live(statuses) -> None:
         if info["active"]:
             st.caption("Now: " + ", ".join(info["active"][:2])
                        + (f" and {len(info['active']) - 2} more" if len(info["active"]) > 2 else ""))
+        if info["retrying"]:
+            st.caption(f"{info['retrying']} file(s) failed and will be tried again "
+                       f"after the others (up to {job.MAX_ATTEMPTS} attempts).")
         st.caption("The files can be selected and a run started already; "
                    "the run waits for them as its first step.")
         if st.button("Cancel download", key=f"_import-badge-cancel-{folder.name}",

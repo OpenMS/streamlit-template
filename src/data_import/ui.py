@@ -142,6 +142,8 @@ def _selection(listing: dict, targets: Dict[str, dict], job_dir: Path, settings_
         st.session_state.pop(ACTIVE_TAB_KEY, None)
         job.start_import(
             job_dir, chosen, targets, guard=_online(),
+            # A PRIDE dataset's files are shown in a folder named by its accession
+            folder=pride_accession(listing["url"]),
             allowed_hosts=settings_.get("allowed_hosts") or None, max_bytes=limit,
             parallel=int(settings_.get("parallel_downloads", 4)),
             connections=int(settings_.get("download_connections", job.CONNECTIONS)),
@@ -310,6 +312,9 @@ def _progress(job_dir: Path, source: str = LINK) -> None:
         st.caption(f"Downloading {active}")
     if status.get("retry"):
         st.warning(status["retry"])
+    if status.get("retrying"):
+        st.caption(f"{len(status['retrying'])} file(s) failed and will be tried again after "
+                   f"the others (up to {job.MAX_ATTEMPTS} attempts).")
     if st.button("Cancel import", key=f"{LISTING_KEY}-{source}-cancel"):
         job.request_cancel(job_dir)
         st.toast("Stopping the import...")

@@ -257,3 +257,20 @@ def test_a_failed_download_over_an_old_file_is_reported(tmp_path):
     job.write_status(pending.job_dir(wf), status)
     missing = pending.wait_for(wf, [str(folder / "a.mzML")], poll=0.01, timeout=1)
     assert missing == {str(folder / "a.mzML"): "HTTP 404"}
+
+
+def test_a_file_on_disk_and_still_listed_by_the_import_is_offered_once(tmp_path, monkeypatch):
+    """The import names its files by absolute path; the page lists the folder
+    by the workflow's own (relative) path. A file in both is one option."""
+    from types import SimpleNamespace
+    from src.workflow.StreamlitUI import StreamlitUI
+
+    wf, folder, items = _running_import(tmp_path)
+    (folder / items[0]["dest_name"]).write_text("arrived")
+    monkeypatch.chdir(tmp_path)
+    ui = SimpleNamespace(workflow_dir=Path("wf"))
+    ui._downloading = lambda key: StreamlitUI._downloading(
+        SimpleNamespace(workflow_dir=wf), key
+    )
+    options = StreamlitUI._input_file_options(ui, "mzML-files")
+    assert sorted(Path(o).name for o in options) == ["a.mzML", "b.mzML"]
