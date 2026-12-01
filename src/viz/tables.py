@@ -96,6 +96,7 @@ def cached_table(
     source: str,
     frame: Callable[[], object],
     column_overrides: dict | None = None,
+    display: dict | None = None,
     **settings,
 ):
     """The Insight ``Table`` ``name``, loaded from its cache or built from ``frame()``.
@@ -106,7 +107,9 @@ def cached_table(
     ``settings`` exists. ``settings`` go to the ``Table`` when it is built
     (``title``, ``interactivity``, ``filters``, ``column_definitions`` to set
     the columns yourself, ...); the caches of earlier results of the same
-    ``name`` are removed then. The returned table is drawn as usual,
+    ``name`` are removed then. ``display`` are options the ``Table`` takes
+    every time, loaded or built, and keeps out of its cache
+    (``collapse_columns``). The returned table is drawn as usual,
     ``table(key=..., state_manager=...)``.
     """
     from openms_insight import Table
@@ -125,7 +128,7 @@ def cached_table(
             **settings,
         }
 
-    return component(Table, cache_path, cache_id, build)
+    return component(Table, cache_path, cache_id, build, **(display or {}))
 
 
 def selected_rows(table, state: dict, identifier: str | None = None, fallback: Callable[[], object] | None = None):

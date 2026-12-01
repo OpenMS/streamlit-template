@@ -45,6 +45,10 @@ def test_cached_table_builds_once_and_replaces_earlier_results(tmp_path):
     first = tables.cached_table("psms", cache_path=tmp_path, source="s1", frame=frame, title="PSMs")
     again = tables.cached_table("psms", cache_path=tmp_path, source="s1", frame=frame, title="PSMs")
     assert len(calls) == 1 and first._cache_id == again._cache_id
+    shown = tables.cached_table(
+        "psms", cache_path=tmp_path, source="s1", frame=frame, title="PSMs", display={"collapse_columns": False}
+    )
+    assert len(calls) == 1 and shown._collapse_columns is False
     # A new result (or setting) builds a new cache and removes the old one
     tables.cached_table("psms", cache_path=tmp_path, source="s2", frame=frame, title="PSMs")
     assert len(calls) == 2
