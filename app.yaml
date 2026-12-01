@@ -77,6 +77,7 @@ deploy:
 # ci:
 #   kind_tests: false             # kind deployments behind nginx and Traefik
 #   apptainer: false              # Apptainer test and SIF
+#   pr_images_always: false       # build images on a PR only when an image file changes
 #   example_workflow_tests: false # workflow-tests.yml (template example)
 #   openms_release: false         # PRs for new OpenMS releases
 #   contributors: false           # weekly contributor-list refresh PRs
