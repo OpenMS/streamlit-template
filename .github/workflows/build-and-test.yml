@@ -278,6 +278,12 @@ jobs:
           echo "CI worker sized down to:"
           echo "$CI_RES"
 
+      - name: Fetch the Helm charts
+        # With retries, before anything renders: kustomize downloads a chart
+        # once and without retrying, and a single failed GitHub download
+        # turned this job red. It uses a chart already in charts/ instead.
+        run: .github/scripts/fetch-helm-charts.sh k8s/ci-storage k8s/storage-s3
+
       - name: Validate the storage roots
         # Both: k8s/ci-storage/ (the Ganesha stand-in the kind jobs apply)
         # and the optional S3 tier k8s/storage-s3/ (JuiceFS). The production
@@ -378,6 +384,12 @@ jobs:
           bash -n .github/scripts/ci-assertions.sh
           shellcheck --version | sed -n '2p'
           shellcheck -S error .github/scripts/ci-assertions.sh
+
+      - name: Fetch the Helm charts
+        # With retries, before anything renders: kustomize downloads a chart
+        # once and without retrying, and a single failed GitHub download
+        # turned this job red. It uses a chart already in charts/ instead.
+        run: .github/scripts/fetch-helm-charts.sh k8s/ci-storage
 
       - name: Assert the storage class contract
         # The workspace PVC, the production Manila StorageClass and the CI
