@@ -318,6 +318,47 @@ def test_a_file_fails_after_three_attempts(tmp_path, server, monkeypatch):
     assert status["done_items"] == 2
 
 
+def test_a_failed_archive_publishes_none_of_its_members(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    data = tar_bytes({"a.mzML": MZML_A, "b.mzML.gz": b"not gzip"})
+    items = [{**_file_item(server, "set.tar", data), "kind": "archive", "target": "*"}]
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=1)
+    assert list(status["failed"]) == ["set.tar"]
+    assert not status["imported"]
+    # Three attempts, and no copy of the member that unpacked fine
+    assert sorted(p.name for p in Path(t["mzML-files"]["dir"]).glob("a*")) == []
+
+
+def test_an_unexpected_error_fails_the_item_and_ends_the_import(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    items = [_file_item(server, n, MZML_A) for n in ("a.mzML", "b.mzML")]
+
+    def boom(self, item, attempt=1):
+        if item["name"] == "a.mzML":
+            raise OSError("import.log is read-only")
+        return original(self, item, attempt)
+
+    original = job._Job.run_item
+    monkeypatch.setattr(job._Job, "run_item", boom)
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=2)
+    assert status["failed"] == {"a.mzML": "import.log is read-only"}
+    assert [e["name"] for e in status["imported"]] == ["b.mzML"]
+
+
+def test_a_folder_changed_while_a_file_downloads_is_kept(tmp_path, server):
+    from src.workflow.InputFolders import load_folders, save_folders
+
+    t = targets(tmp_path, None)
+    for target in t.values():
+        target["dir"] = str(Path(tmp_path, "wf", "input-files", Path(target["dir"]).name))
+    items = [{**_file_item(server, "a.mzML", MZML_A), "dest_name": "a.mzML"}]
+    save_folders(Path(tmp_path, "wf"), "mzML-files", {"a.mzML": "Control"})
+    status = job.run_import(str(Path(tmp_path, "wf", "link-import")), items, t,
+                            guard=False, folder="PXD000001")
+    assert status["state"] == "done", status["errors"]
+    assert load_folders(Path(tmp_path, "wf"), "mzML-files") == {"a.mzML": "Control"}
+
+
 def test_imported_files_are_put_in_the_folder_of_the_dataset(tmp_path, server):
     from src.workflow.InputFolders import load_folders, save_folders
 

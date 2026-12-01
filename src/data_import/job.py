@@ -400,14 +400,21 @@ class _Job:
                 shutil.rmtree(unpacked, ignore_errors=True)
                 _unpack(archive, unpacked, self.max_bytes)
                 archive.unlink()
+                # Every member is unpacked and decompressed before any is
+                # placed, so a failed attempt publishes nothing and a retry
+                # does not leave copies of the members that worked.
+                ready, skipped = [], []
                 for entry in _unpacked_entries(unpacked):
                     key = _archive_target(entry.name, item["target"], self.targets)
                     if not key:
-                        with self.lock:
-                            self.status["skipped"].append(f"{item['name']}/{entry.relative_to(unpacked)}")
+                        skipped.append(f"{item['name']}/{entry.relative_to(unpacked)}")
                         continue
                     if entry.is_file() and _strip_gz(entry.name) != entry.name:
                         entry = _gunzip(entry)
+                    ready.append((entry, key))
+                with self.lock:
+                    self.status["skipped"].extend(skipped)
+                for entry, key in ready:
                     self.record(item, self.place(entry, key))
             else:
                 path = self.fetch(item, item["files"][0], Path(work, item["name"]))
@@ -446,7 +453,9 @@ class _Job:
 
     def record(self, item: dict, dest: Path) -> None:
         key = next((k for k, t in self.targets.items() if Path(t["dir"]) == dest.parent), "")
-        if self.folder and key:
+        # A file named when the import started was put in the folder then;
+        # labelling it again would undo a change the user made meanwhile.
+        if self.folder and key and not item.get("dest_name"):
             add_to_folder(self.job_dir.parent, key, [dest.name], self.folder)
         with self.lock:
             self.status["imported"].append({"id": item["id"], "name": dest.name, "key": key})
@@ -478,19 +487,27 @@ def _run_queue(job: "_Job", items: List[dict], workers: int) -> bool:
                     return
                 item, attempt = queue.popleft()
                 state["running"] += 1
+            ok = True
             try:
                 ok = job.run_item(item, attempt)
             except Cancelled:
                 with cond:
                     state["cancelled"] = True
+                return
+            except Exception as e:  # pylint: disable=broad-except
+                # Not one of the item's own errors (those are caught in
+                # run_item): count the item as failed, never as imported.
+                with job.lock:
+                    job.status["active"].pop(item["id"], None)
+                    job.status["retrying"].pop(item["id"], None)
+                    job.status["errors"].append(f"{item['name']}: {e}")
+                    job.status["failed"][item["id"]] = str(e)
+            finally:
+                with cond:
+                    if not ok and not state["cancelled"]:
+                        queue.append((item, attempt + 1))
                     state["running"] -= 1
                     cond.notify_all()
-                return
-            with cond:
-                if not ok:
-                    queue.append((item, attempt + 1))
-                state["running"] -= 1
-                cond.notify_all()
 
     threads = [threading.Thread(target=worker, daemon=True) for _ in range(workers)]
     for t in threads:
