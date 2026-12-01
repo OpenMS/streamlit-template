@@ -978,6 +978,14 @@ def page_setup(page: str = "", captcha: bool = True) -> dict[str, Any]:
     # Render the sidebar
     params = render_sidebar(page)
 
+    # The download badge of a running import (src/data_import/badge.py):
+    # files keep downloading while the user works on any page.
+    try:
+        from src.data_import.badge import import_badge
+        import_badge(st.session_state.get("workspace"))
+    except Exception:  # never let the badge break a page
+        pass
+
     # Image downloads of OpenMS-Insight components follow the sidebar's
     # "image export format", like show_fig() does for plain Plotly figures
     try:

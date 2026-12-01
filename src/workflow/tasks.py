@@ -179,6 +179,10 @@ def execute_workflow(
             from src.workflow.job_timeout import format_duration
             logger.log(f"Time limit of this run: {format_duration(job.timeout)}")
 
+        # Files an import is still downloading may be selected already: the
+        # run's first step is waiting for them.
+        _wait_for_downloads(workflow_path, params, logger, executor, job)
+
         _update_progress(job, 0.15, "Executing workflow steps...")
 
         # Execute the workflow. It reports success with a bool
@@ -310,3 +314,41 @@ def _update_progress(job, progress: float, step: str) -> None:
             job.save_meta()
         except Exception:
             pass  # Ignore errors updating progress
+
+
+def _wait_for_downloads(workflow_path: Path, params: dict, logger, executor, job=None) -> None:
+    """Wait for the files of a running import that the run's settings use.
+
+    Shown on the Run page as the run's first step ("Download"), one entry per
+    file. Raises WorkflowExecutionError naming each file that did not arrive.
+    """
+    from src.data_import import pending
+
+    paths = pending.awaited(workflow_path, params)
+    if not paths:
+        return
+    logger.log(f"Waiting for {len(paths)} file(s) still downloading...", 0)
+    _update_progress(job, 0.12, "Waiting for downloads...")
+    progress = executor.progress
+    step = progress.start_step(
+        "Download", [Path(p).name for p in paths], kind="download"
+    )
+    index = {p: i for i, p in enumerate(paths)}
+    for i in range(len(paths)):
+        progress.file_started(step, i)
+
+    def arrived(path):
+        progress.file_finished(step, index[path], ok=True)
+
+    missing = pending.wait_for(
+        workflow_path, paths, log=lambda m: logger.log(m, 1), on_arrived=arrived
+    )
+    for path, why in missing.items():
+        progress.file_finished(step, index[path], ok=False, returncode=1,
+                               output=[f"{Path(path).name}: {why}"])
+    progress.end_step(step)
+    if missing:
+        names = "; ".join(f"{Path(p).name} ({why})" for p, why in missing.items())
+        logger.log(f"ERROR: Not downloaded: {names}", 0)
+        raise WorkflowExecutionError(f"Files the run needs were not downloaded: {names}")
+    logger.log(f"All {len(paths)} file(s) downloaded.", 0)

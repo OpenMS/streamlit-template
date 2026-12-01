@@ -45,6 +45,7 @@ from src.workflow.progress import (
     sample_counts,
     tool_progress,
 )
+from src.data_import import pending
 from src.workflow.InputFolders import (
     design_rows,
     folder_counts,
@@ -566,16 +567,23 @@ class StreamlitUI(DescribeMixin):
 
         if not list_files:
             return
+        # Files an import is still downloading are listed (and selectable) already.
+        downloading = {Path(p).name for p in self._downloading(key)}
+        current_files += [n for n in sorted(downloading) if n not in current_files]
         c1, _ = st.columns(2)
         if current_files:
-            self._input_folders(key, name, current_files, suggest_folders)
+            self._input_folders(
+                key, name, current_files, suggest_folders, downloading=downloading
+            )
             c1, _ = st.columns(2)
             if c1.button(
                 f"🗑️ Clear **{name}** files.",
                 use_container_width=True,
                 key=f"remove-files-{key}",
             ):
-                shutil.rmtree(files_dir)
+                # Only files still downloading: the folder may not exist yet.
+                if files_dir.exists():
+                    shutil.rmtree(files_dir)
                 save_folders(self.workflow_dir, key, {})
                 if key in self.params:
                     del self.params[key]
@@ -589,7 +597,7 @@ class StreamlitUI(DescribeMixin):
 
     def _input_folders(
         self, key: str, name: str, current_files: List[str], suggest: bool,
-        select: dict = None,
+        select: dict = None, downloading=(),
     ) -> None:
         """The current files of upload ``key``, browsed and organized by folder.
 
@@ -673,7 +681,11 @@ class StreamlitUI(DescribeMixin):
             value = [value] if isinstance(value, str) else value
             selected = {Path(v).name for v in value}
         table = pd.DataFrame({
-            "file": [f"{n} (referenced)" if n in local else n for n in shown],
+            "file": [
+                f"⏳ {n} (downloading)" if n in downloading
+                else f"{n} (referenced)" if n in local else n
+                for n in shown
+            ],
             "folder": [folders.get(n, "") for n in shown],
         })
         if select is not None:
@@ -824,6 +836,13 @@ class StreamlitUI(DescribeMixin):
                         n if Path(p).resolve().parent == files_dir else f"(local) {n}"
                         for n, p in paths.items()
                     ]
+                    downloading = {Path(p).name for p in self._downloading(key)}
+                    if downloading:
+                        st.caption(
+                            f"⏳ {len(downloading)} file(s) still downloading. You can "
+                            "select them now; a run started with them waits for "
+                            "them as its first step."
+                        )
                     self._input_folders(
                         key, plain_name, shown, upload.get("suggest_folders", False),
                         select={
@@ -831,6 +850,7 @@ class StreamlitUI(DescribeMixin):
                             "paths": paths,
                             "multiple": multiple,
                         },
+                        downloading=downloading,
                     )
                 c1, c2 = st.columns(2)
                 if c1.button(
@@ -1119,21 +1139,40 @@ class StreamlitUI(DescribeMixin):
     def _select_input_file_fragmented(self, key, name, multiple, display_file_path, reactive, upload=None):
         self._select_input_file_impl(key, name, multiple, display_file_path, reactive, upload)
 
-    def _input_file_options(self, key: str) -> List[str]:
-        """Paths of the files of upload ``key``: copied ones and existing referenced ones."""
+    def _input_file_options(self, key: str, downloading: bool = True) -> List[str]:
+        """Paths of the files of upload ``key``: copied ones, existing
+        referenced ones and, with ``downloading``, those an import of this
+        workflow is still downloading into it (selectable already; a run
+        waits for them as its first step)."""
         path = Path(self.workflow_dir, "input-files", key)
-        if not path.exists():
-            return []
-        options = sorted(
-            str(f) for f in path.iterdir() if "external_files.txt" not in str(f)
-        )
-        external_files = Path(path, "external_files.txt")
-        if external_files.exists():
-            with open(external_files, "r") as f:
-                external_files_list = f.read().splitlines()
-            # Only make files available that still exist
-            options += [f for f in external_files_list if f and os.path.exists(f)]
+        options = []
+        if path.exists():
+            options = sorted(
+                str(f) for f in path.iterdir() if "external_files.txt" not in str(f)
+            )
+            external_files = Path(path, "external_files.txt")
+            if external_files.exists():
+                with open(external_files, "r") as f:
+                    external_files_list = f.read().splitlines()
+                # Only make files available that still exist
+                options += [f for f in external_files_list if f and os.path.exists(f)]
+        if downloading:
+            # The import names its files by absolute path, the folder listing
+            # may not: a file is listed once however its path is written.
+            listed = {os.path.abspath(f) for f in options}
+            options = options + [
+                f for f in dict.fromkeys(self._downloading(key))
+                if os.path.abspath(f) not in listed
+            ]
         return options
+
+    def _downloading(self, key) -> List[str]:
+        """Paths of the files an import is still downloading into upload
+        ``key`` (None: into any upload)."""
+        try:
+            return pending.pending_files(self.workflow_dir, key)
+        except Exception:  # a half-written status file: nothing to show
+            return []
 
     def _ensure_fallback(self, key: str, fallback) -> None:
         """Copy the example files of upload ``key`` while it has no files of
@@ -1157,7 +1196,7 @@ class StreamlitUI(DescribeMixin):
                 and filecmp.cmp(path, example, shallow=False)
             )
 
-        options = self._input_file_options(key)
+        options = self._input_file_options(key, downloading=False)
         copies = [o for o in options if is_copy(o)]
         if len(copies) < len(options):
             # Files of the user's own: the examples are no longer needed.
@@ -1234,7 +1273,9 @@ class StreamlitUI(DescribeMixin):
                 else (value if value in options else None)
             )
             self.params[key] = st.session_state[widget]
-        if upload is None and not Path(self.workflow_dir, "input-files", key).exists():
+        if upload is None and not options and not Path(
+            self.workflow_dir, "input-files", key
+        ).exists():
             st.warning(f"No **{name}** files!")
             return
         if (key in self.params.keys()) and isinstance(self.params[key], list):
@@ -1450,7 +1491,11 @@ class StreamlitUI(DescribeMixin):
     ):
         """Internal implementation of input_widget - contains all the widget logic."""
 
+        downloading = set(self._downloading(None)) if options else set()
+
         def format_files(input: Any) -> List[str]:
+            if input in downloading:
+                return f"⏳ {Path(input).name} (downloading)"
             if not display_file_path and Path(input).exists():
                 return Path(input).name
             else:
