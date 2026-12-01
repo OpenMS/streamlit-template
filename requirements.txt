@@ -59,7 +59,7 @@ numpy==2.4.6
     #   pyopenms
     #   src (pyproject.toml)
     #   streamlit
-packaging==25.0
+packaging==26.4
     # via
     #   altair
     #   matplotlib
