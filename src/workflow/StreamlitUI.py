@@ -3355,7 +3355,7 @@ class StreamlitUI(DescribeMixin):
                 file_list.markdown("  \n".join(lines))
             earlier = state["steps"][:-1]
             if earlier:
-                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in earlier))
+                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in self._merged_steps(earlier)))
 
     @staticmethod
     def _progress_slots() -> tuple:
@@ -3433,6 +3433,22 @@ class StreamlitUI(DescribeMixin):
         return lines
 
     @staticmethod
+    def _merged_steps(steps: list) -> list:
+        """Consecutive steps of one tool as one step: a workflow that runs a
+        tool file by file (a FileConverter call per .raw file) gets one
+        'FileConverter: 96 files in 1:20:00' instead of 96 entries. Its time
+        runs from the first call's start to the last call's end."""
+        merged = []
+        for step in steps:
+            last = merged[-1] if merged else None
+            if last is not None and last["tool"] == step["tool"]:
+                last["files"] = last["files"] + list(step["files"])
+                last["ended"] = None if (last["ended"] is None or step["ended"] is None) else max(last["ended"], step["ended"])
+                continue
+            merged.append({**step, "files": list(step["files"])})
+        return merged
+
+    @staticmethod
     def _step_summary(step: dict) -> str:
         """'FeatureFinderMetabo: 3 files in 0:20'."""
         n = len(step["files"])
@@ -3459,7 +3475,7 @@ class StreamlitUI(DescribeMixin):
         if len(state.get("samples") or []) > 1:
             st.caption(self._tool_totals(state["steps"]))
             return
-        st.caption(" · ".join(self._step_summary(s) for s in state["steps"]))
+        st.caption(" · ".join(self._step_summary(s) for s in self._merged_steps(state["steps"])))
 
     def _show_failures(self, state: dict) -> None:
         """One failed file: its error and tool output. More: per tool one
