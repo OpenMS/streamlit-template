@@ -17,6 +17,11 @@ updates:
     # Exact pins (==) are bumped; a lower bound (>=) is raised only when the
     # new version no longer satisfies it, so ranges do not produce PRs.
     versioning-strategy: increase-if-necessary
+    # Propose a version update only once the release has been out for a few
+    # days, which makes a withdrawn or quickly superseded release less likely
+    # to be proposed. Security updates are not delayed.
+    cooldown:
+      default-days: 5
     # Versions Streamlit itself does not allow (streamlit 1.54: cachetools<7,
     # pillow<13, watchdog<7). A PR for them can never install; drop an entry
     # when a Streamlit upgrade lifts the cap.
@@ -34,6 +39,8 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    cooldown:
+      default-days: 5
     # Two groups, so the patch and minor updates are merged on their own and a
     # major one (an input or a runtime that changed) does not hold them back.
     groups:

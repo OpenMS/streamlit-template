@@ -67,6 +67,7 @@ spec:
       labels:
         component: rq-worker
     spec:
+      automountServiceAccountToken: false
       # Spread the workers over nodes: one each until every node has one.
       #
       # maxSkew is measured over ELIGIBLE domains, which is why this had to

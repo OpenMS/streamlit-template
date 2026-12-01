@@ -5,7 +5,8 @@ capabilities dropped except the few a container needs by name. The app
 containers run as uid 1000 with no capabilities at all; only the containers
 that change owners on the shared workspace volume (own-workspaces, the
 nightly cleanup) keep root with file capabilities, and Redis keeps what its
-entrypoint needs to switch to the redis user.
+entrypoint needs to switch to the redis user. No pod gets a service account
+token mounted.
 """
 
 from pathlib import Path
@@ -30,7 +31,7 @@ ROOT_CONTAINERS = {
 APP_USER = 1000
 
 
-def _containers():
+def _base_pods():
     for path in sorted(BASE.glob("*.yaml")):
         for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
             if not doc or doc.get("kind") not in ("Deployment", "CronJob"):
@@ -38,12 +39,24 @@ def _containers():
             spec = doc["spec"]
             if doc["kind"] == "CronJob":
                 spec = spec["jobTemplate"]["spec"]
-            pod = spec["template"]["spec"]
-            for container in pod.get("initContainers", []) + pod["containers"]:
-                yield f"{path.name}:{container['name']}", container
+            yield f"{path.name}:{doc['metadata']['name']}", spec["template"]["spec"]
 
 
+def _containers():
+    for pod_name, pod in _base_pods():
+        file_name = pod_name.split(":")[0]
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            yield f"{file_name}:{container['name']}", container
+
+
+PODS = list(_base_pods())
 CONTAINERS = list(_containers())
+
+
+@pytest.mark.parametrize("name,pod", PODS, ids=[n for n, _ in PODS])
+def test_pod_without_api_token(name, pod):
+    # None of the app's pods talks to the Kubernetes API.
+    assert pod.get("automountServiceAccountToken") is False, name
 
 
 def test_base_has_containers():
