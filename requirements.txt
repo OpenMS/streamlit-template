@@ -6,7 +6,7 @@
 #
 altair==6.3.0
     # via streamlit
-attrs==25.3.0
+attrs==26.1.0
     # via
     #   jsonschema
     #   referencing
