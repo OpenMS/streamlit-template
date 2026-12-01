@@ -3348,7 +3348,11 @@ class StreamlitUI(DescribeMixin):
         if not state.get("steps"):
             return
         now = time.time()
-        step = state["steps"][-1]
+        # Consecutive calls of one tool (one call per file, or several
+        # instances run one after another) are one step with one timer,
+        # from the first call's start, and one list of their files.
+        steps = self._merged_steps(state["steps"])
+        step = steps[-1]
         files = step["files"]
         n = len(files)
         finished = sum(f["status"] in (DONE, FAILED) for f in files)
@@ -3357,7 +3361,7 @@ class StreamlitUI(DescribeMixin):
             head, bar, tool, file_list, caption = self._progress_slots()
             head.markdown(
                 f"**Elapsed {format_duration(now - state['started'])}** · "
-                f"step {len(state['steps'])}: **{step['tool']}**"
+                f"step {len(steps)}: **{step['tool']}**"
                 + ("" if step["ended"] is None else " finished")
             )
             # A step without commands (e.g. the workflow's own processing) has no files
@@ -3398,9 +3402,9 @@ class StreamlitUI(DescribeMixin):
                 if left_out:
                     lines.append(f":gray[{left_out_line(left_out)}]")
                 file_list.markdown("  \n".join(lines))
-            earlier = state["steps"][:-1]
+            earlier = steps[:-1]
             if earlier:
-                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in earlier))
+                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in self._merged_steps(earlier)))
 
     @staticmethod
     def _progress_slots() -> tuple:
@@ -3478,6 +3482,23 @@ class StreamlitUI(DescribeMixin):
         return lines
 
     @staticmethod
+    def _merged_steps(steps: list) -> list:
+        """Consecutive steps of one tool as one step: a workflow that runs a
+        tool file by file (a FileConverter call per .raw file) gets one
+        'FileConverter: 96 files in 1:20:00' instead of 96 entries. Its time
+        runs from the first call's start to the last call's end."""
+        merged = []
+        for step in steps:
+            if merged and merged[-1]["tool"] == step["tool"]:
+                last: dict = merged[-1]
+                last["files"] = last["files"] + list(step["files"])
+                ends = (last["ended"], step["ended"])
+                last["ended"] = None if None in ends else max(ends)
+                continue
+            merged.append({**step, "files": list(step["files"])})
+        return merged
+
+    @staticmethod
     def _step_summary(step: dict) -> str:
         """'FeatureFinderMetabo: 3 files in 0:20'."""
         n = len(step["files"])
@@ -3504,7 +3525,7 @@ class StreamlitUI(DescribeMixin):
         if len(state.get("samples") or []) > 1:
             st.caption(self._tool_totals(state["steps"]))
             return
-        st.caption(" · ".join(self._step_summary(s) for s in state["steps"]))
+        st.caption(" · ".join(self._step_summary(s) for s in self._merged_steps(state["steps"])))
 
     def _show_failures(self, state: dict) -> None:
         """One failed file: its error and tool output. More: per tool one
