@@ -118,10 +118,12 @@ jobs:
              [ "$(yq '.ci.pr_images_always' app.yaml | tr '[:upper:]' '[:lower:]')" = false ]; then
             page=1; files=""
             while :; do
-              batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100&page=$page" --jq '.[].filename')
-              [ -z "$batch" ] && break
-              files="$files$batch"$'\n'
-              [ "$(wc -l <<< "$batch")" -lt 100 ] && break
+              # A renamed file counts by its old name too (previous_filename)
+              batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100&page=$page")
+              count=$(jq 'length' <<< "$batch")
+              [ "$count" -eq 0 ] && break
+              files="$files$(jq -r '.[] | .filename, (.previous_filename // empty)' <<< "$batch")"$'\n'
+              [ "$count" -lt 100 ] && break
               page=$((page + 1))
             done
             relevant=$(grep -E '^(Dockerfile[^/]*|docker/.*|docker-compose\.ya?ml|requirements[^/]*\.txt|conda-requirements\.txt|k8s/.*|app\.yaml|settings\.json|app\.py|\.streamlit/.*|static/.*|hooks/.*|entrypoint\.sh|clean-up-workspaces\.py|\.github/workflows/(build-and-test|build-image)\.yml|\.github/scripts/(ci-assertions|fetch-helm-charts)\.sh)$' <<< "$files" || true)
