@@ -3440,10 +3440,11 @@ class StreamlitUI(DescribeMixin):
         runs from the first call's start to the last call's end."""
         merged = []
         for step in steps:
-            last = merged[-1] if merged else None
-            if last is not None and last["tool"] == step["tool"]:
+            if merged and merged[-1]["tool"] == step["tool"]:
+                last: dict = merged[-1]
                 last["files"] = last["files"] + list(step["files"])
-                last["ended"] = None if (last["ended"] is None or step["ended"] is None) else max(last["ended"], step["ended"])
+                ends = (last["ended"], step["ended"])
+                last["ended"] = None if None in ends else max(ends)
                 continue
             merged.append({**step, "files": list(step["files"])})
         return merged
