@@ -24,6 +24,7 @@ from src.common.common import (
     tk_directory_dialog,
     tk_file_dialog,
 )
+from src.common.developer import is_developer
 from src.workflow._log_status import classify_log_outcome
 from src.workflow import run_notice
 from src.workflow.report_ui import methods_section, report_buttons, run_methods
@@ -44,6 +45,7 @@ from src.workflow.progress import (
     sample_counts,
     tool_progress,
 )
+from src.data_import import pending
 from src.workflow.InputFolders import (
     design_rows,
     folder_counts,
@@ -78,6 +80,10 @@ from src.workflow.ParameterManager import (
 )
 from src.workflow.parameter_names import display_name as _display_name
 from src.workflow.describe_ui import DescribeMixin
+
+# The key of the file selector whose Browse dialog is open, so it stays open
+# over page reruns until Done or ✕.
+BROWSE_OPEN_KEY = "_browse-open"
 
 
 def _txt(value) -> str:
@@ -561,16 +567,23 @@ class StreamlitUI(DescribeMixin):
 
         if not list_files:
             return
+        # Files an import is still downloading are listed (and selectable) already.
+        downloading = {Path(p).name for p in self._downloading(key)}
+        current_files += [n for n in sorted(downloading) if n not in current_files]
         c1, _ = st.columns(2)
         if current_files:
-            self._input_folders(key, name, current_files, suggest_folders)
+            self._input_folders(
+                key, name, current_files, suggest_folders, downloading=downloading
+            )
             c1, _ = st.columns(2)
             if c1.button(
                 f"🗑️ Clear **{name}** files.",
                 use_container_width=True,
                 key=f"remove-files-{key}",
             ):
-                shutil.rmtree(files_dir)
+                # Only files still downloading: the folder may not exist yet.
+                if files_dir.exists():
+                    shutil.rmtree(files_dir)
                 save_folders(self.workflow_dir, key, {})
                 if key in self.params:
                     del self.params[key]
@@ -584,7 +597,7 @@ class StreamlitUI(DescribeMixin):
 
     def _input_folders(
         self, key: str, name: str, current_files: List[str], suggest: bool,
-        select: dict = None,
+        select: dict = None, downloading=(),
     ) -> None:
         """The current files of upload ``key``, browsed and organized by folder.
 
@@ -668,7 +681,11 @@ class StreamlitUI(DescribeMixin):
             value = [value] if isinstance(value, str) else value
             selected = {Path(v).name for v in value}
         table = pd.DataFrame({
-            "file": [f"{n} (referenced)" if n in local else n for n in shown],
+            "file": [
+                f"⏳ {n} (downloading)" if n in downloading
+                else f"{n} (referenced)" if n in local else n
+                for n in shown
+            ],
             "folder": [folders.get(n, "") for n in shown],
         })
         if select is not None:
@@ -766,7 +783,12 @@ class StreamlitUI(DescribeMixin):
         folder, which of them are used, and the ways to add more."""
         plain_name = name.replace("*", "")
 
-        @st.dialog(f"📂 {plain_name}", width="large", on_dismiss="rerun")
+        def dismissed():
+            # Closed with ✕ or a click outside: it stays closed.
+            st.session_state.pop(BROWSE_OPEN_KEY, None)
+            st.session_state.pop(data_import_ui.ACTIVE_TAB_KEY, None)
+
+        @st.dialog(f"📂 {plain_name}", width="large", on_dismiss=dismissed)
         def browse():
             # The same ways to add files as the upload page's tabs.
             importing = data_import_ui.enabled()
@@ -785,7 +807,15 @@ class StreamlitUI(DescribeMixin):
                 labels.append("☁️ Cloud data")
             if pride:
                 labels.append("🧬 Import from PRIDE")
-            tabs = dict(zip(labels, st.tabs(labels)))
+            # An import started here keeps its tab in front while the dialog
+            # opens again (each page rerun does), so its progress and result show.
+            import_tab = {
+                data_import_ui.LINK: "☁️ Cloud data",
+                data_import_ui.PRIDE: "🧬 Import from PRIDE",
+            }.get(st.session_state.get(data_import_ui.ACTIVE_TAB_KEY))
+            tabs = dict(zip(labels, st.tabs(
+                labels, default=import_tab if import_tab in labels else None
+            )))
             tab_list = list(tabs.values())
             with tab_list[0]:
                 # Takes the example files out once files of the user's own are in.
@@ -806,6 +836,13 @@ class StreamlitUI(DescribeMixin):
                         n if Path(p).resolve().parent == files_dir else f"(local) {n}"
                         for n, p in paths.items()
                     ]
+                    downloading = {Path(p).name for p in self._downloading(key)}
+                    if downloading:
+                        st.caption(
+                            f"⏳ {len(downloading)} file(s) still downloading. You can "
+                            "select them now; a run started with them waits for "
+                            "them as its first step."
+                        )
                     self._input_folders(
                         key, plain_name, shown, upload.get("suggest_folders", False),
                         select={
@@ -813,12 +850,14 @@ class StreamlitUI(DescribeMixin):
                             "paths": paths,
                             "multiple": multiple,
                         },
+                        downloading=downloading,
                     )
                 c1, c2 = st.columns(2)
                 if c1.button(
                     "Done", type="primary", key=f"_browse-{key}-done",
                     use_container_width=True,
                 ):
+                    dismissed()
                     st.rerun()
                 if options and c2.button(
                     "🗑️ Remove all files", key=f"_browse-{key}-clear",
@@ -1100,21 +1139,40 @@ class StreamlitUI(DescribeMixin):
     def _select_input_file_fragmented(self, key, name, multiple, display_file_path, reactive, upload=None):
         self._select_input_file_impl(key, name, multiple, display_file_path, reactive, upload)
 
-    def _input_file_options(self, key: str) -> List[str]:
-        """Paths of the files of upload ``key``: copied ones and existing referenced ones."""
+    def _input_file_options(self, key: str, downloading: bool = True) -> List[str]:
+        """Paths of the files of upload ``key``: copied ones, existing
+        referenced ones and, with ``downloading``, those an import of this
+        workflow is still downloading into it (selectable already; a run
+        waits for them as its first step)."""
         path = Path(self.workflow_dir, "input-files", key)
-        if not path.exists():
-            return []
-        options = sorted(
-            str(f) for f in path.iterdir() if "external_files.txt" not in str(f)
-        )
-        external_files = Path(path, "external_files.txt")
-        if external_files.exists():
-            with open(external_files, "r") as f:
-                external_files_list = f.read().splitlines()
-            # Only make files available that still exist
-            options += [f for f in external_files_list if f and os.path.exists(f)]
+        options = []
+        if path.exists():
+            options = sorted(
+                str(f) for f in path.iterdir() if "external_files.txt" not in str(f)
+            )
+            external_files = Path(path, "external_files.txt")
+            if external_files.exists():
+                with open(external_files, "r") as f:
+                    external_files_list = f.read().splitlines()
+                # Only make files available that still exist
+                options += [f for f in external_files_list if f and os.path.exists(f)]
+        if downloading:
+            # The import names its files by absolute path, the folder listing
+            # may not: a file is listed once however its path is written.
+            listed = {os.path.abspath(f) for f in options}
+            options = options + [
+                f for f in dict.fromkeys(self._downloading(key))
+                if os.path.abspath(f) not in listed
+            ]
         return options
+
+    def _downloading(self, key) -> List[str]:
+        """Paths of the files an import is still downloading into upload
+        ``key`` (None: into any upload)."""
+        try:
+            return pending.pending_files(self.workflow_dir, key)
+        except Exception:  # a half-written status file: nothing to show
+            return []
 
     def _ensure_fallback(self, key: str, fallback) -> None:
         """Copy the example files of upload ``key`` while it has no files of
@@ -1138,7 +1196,7 @@ class StreamlitUI(DescribeMixin):
                 and filecmp.cmp(path, example, shallow=False)
             )
 
-        options = self._input_file_options(key)
+        options = self._input_file_options(key, downloading=False)
         copies = [o for o in options if is_copy(o)]
         if len(copies) < len(options):
             # Files of the user's own: the examples are no longer needed.
@@ -1215,7 +1273,9 @@ class StreamlitUI(DescribeMixin):
                 else (value if value in options else None)
             )
             self.params[key] = st.session_state[widget]
-        if upload is None and not Path(self.workflow_dir, "input-files", key).exists():
+        if upload is None and not options and not Path(
+            self.workflow_dir, "input-files", key
+        ).exists():
             st.warning(f"No **{name}** files!")
             return
         if (key in self.params.keys()) and isinstance(self.params[key], list):
@@ -1272,6 +1332,12 @@ class StreamlitUI(DescribeMixin):
             help="Your files by folder: choose which to use, sort them into "
             "folders and add new ones.",
         ):
+            st.session_state[BROWSE_OPEN_KEY] = key
+            st.session_state.pop(data_import_ui.ACTIVE_TAB_KEY, None)
+            self._browse_input_files(key, name, multiple, upload)
+        elif st.session_state.get(BROWSE_OPEN_KEY) == key:
+            # Open until Done or ✕: a page rerun (an import finishing, files
+            # added) would otherwise close it.
             self._browse_input_files(key, name, multiple, upload)
 
     def _follow_up_info(self) -> dict:
@@ -1425,7 +1491,11 @@ class StreamlitUI(DescribeMixin):
     ):
         """Internal implementation of input_widget - contains all the widget logic."""
 
+        downloading = set(self._downloading(None)) if options else set()
+
         def format_files(input: Any) -> List[str]:
+            if input in downloading:
+                return f"⏳ {Path(input).name} (downloading)"
             if not display_file_path and Path(input).exists():
                 return Path(input).name
             else:
@@ -3278,7 +3348,11 @@ class StreamlitUI(DescribeMixin):
         if not state.get("steps"):
             return
         now = time.time()
-        step = state["steps"][-1]
+        # Consecutive calls of one tool (one call per file, or several
+        # instances run one after another) are one step with one timer,
+        # from the first call's start, and one list of their files.
+        steps = self._merged_steps(state["steps"])
+        step = steps[-1]
         files = step["files"]
         n = len(files)
         finished = sum(f["status"] in (DONE, FAILED) for f in files)
@@ -3287,7 +3361,7 @@ class StreamlitUI(DescribeMixin):
             head, bar, tool, file_list, caption = self._progress_slots()
             head.markdown(
                 f"**Elapsed {format_duration(now - state['started'])}** · "
-                f"step {len(state['steps'])}: **{step['tool']}**"
+                f"step {len(steps)}: **{step['tool']}**"
                 + ("" if step["ended"] is None else " finished")
             )
             # A step without commands (e.g. the workflow's own processing) has no files
@@ -3328,9 +3402,9 @@ class StreamlitUI(DescribeMixin):
                 if left_out:
                     lines.append(f":gray[{left_out_line(left_out)}]")
                 file_list.markdown("  \n".join(lines))
-            earlier = state["steps"][:-1]
+            earlier = steps[:-1]
             if earlier:
-                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in earlier))
+                caption.caption("Done: " + " · ".join(self._step_summary(s) for s in self._merged_steps(earlier)))
 
     @staticmethod
     def _progress_slots() -> tuple:
@@ -3408,6 +3482,23 @@ class StreamlitUI(DescribeMixin):
         return lines
 
     @staticmethod
+    def _merged_steps(steps: list) -> list:
+        """Consecutive steps of one tool as one step: a workflow that runs a
+        tool file by file (a FileConverter call per .raw file) gets one
+        'FileConverter: 96 files in 1:20:00' instead of 96 entries. Its time
+        runs from the first call's start to the last call's end."""
+        merged = []
+        for step in steps:
+            if merged and merged[-1]["tool"] == step["tool"]:
+                last: dict = merged[-1]
+                last["files"] = last["files"] + list(step["files"])
+                ends = (last["ended"], step["ended"])
+                last["ended"] = None if None in ends else max(ends)
+                continue
+            merged.append({**step, "files": list(step["files"])})
+        return merged
+
+    @staticmethod
     def _step_summary(step: dict) -> str:
         """'FeatureFinderMetabo: 3 files in 0:20'."""
         n = len(step["files"])
@@ -3434,7 +3525,7 @@ class StreamlitUI(DescribeMixin):
         if len(state.get("samples") or []) > 1:
             st.caption(self._tool_totals(state["steps"]))
             return
-        st.caption(" · ".join(self._step_summary(s) for s in state["steps"]))
+        st.caption(" · ".join(self._step_summary(s) for s in self._merged_steps(state["steps"])))
 
     def _show_failures(self, state: dict) -> None:
         """One failed file: its error and tool output. More: per tool one
@@ -3573,7 +3664,10 @@ class StreamlitUI(DescribeMixin):
             detail = status.get("error") or status.get("current_step") or "Wait for confirmation before starting another analysis."
             st.warning(f"**Status: {label}** - {detail}")
 
-        # Expandable job details
+        # The queue's own bookkeeping (job ID, times) helps whoever runs the
+        # server, not the person analysing data: shown in developer mode only.
+        if not is_developer():
+            return
         with st.expander("Job Details", expanded=False):
             st.code(f"""Job ID: {status.get('job_id', 'N/A')}
 Submitted: {status.get('enqueued_at', 'N/A')}

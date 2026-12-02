@@ -1,7 +1,7 @@
 {
     "app-name": "OpenMS WebApp Template",
     "github-user": "OpenMS",
-    "version": "2.4.0",
+    "version": "2.5.0",
     "repository-name": "streamlit-template",
     "legal_links": {
         "impressum": "https://openms.de/impressum",
@@ -25,6 +25,9 @@
         }
     },
     "contributors": {
+        "enabled": true
+    },
+    "captcha": {
         "enabled": true
     },
     "online_deployment": false,
@@ -61,6 +64,10 @@
         "local": "auto",
         "online": "auto"
     },
+    "preload": [
+        "pandas",
+        "pyopenms"
+    ],
     "data_import": {
         "enabled": true,
         "max_download_gb_online": 50,

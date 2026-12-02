@@ -9,6 +9,7 @@ Insight component: ``Table`` (columns generated from the frame). Columns:
 
 from __future__ import annotations
 
+from src.viz.columns import SCIENTIFIC
 from src.viz.identification._hierarchy import level
 from src.viz.identification.protein_table import HIDDEN, decimals
 
@@ -20,7 +21,8 @@ def settings(protein: str = "protein", peptide: str = "peptide", psm: str = "psm
     return dict(
         title=title, filters={protein: "accession", peptide: "peptide"}, interactivity={psm: "psm"},
         column_overrides={"accession": HIDDEN, "peptide": HIDDEN, "psm": HIDDEN,
-                          "RT (s)": decimals(1), "m/z": decimals(4)},
+                          "RT (s)": decimals(1), "m/z": decimals(4),
+                          "score": SCIENTIFIC, "q-value": SCIENTIFIC},
     ) | overrides
 
 

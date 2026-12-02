@@ -5,6 +5,7 @@ REST API that answers in UniProt's response format.
 """
 import json
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,18 @@ PROTEOMES = [
      "taxonomy": {"scientificName": "Escherichia coli O6:H1", "taxonId": 199310},
      "proteinCount": 5336},
 ]
+YEAST = {"id": "UP000002311", "proteomeType": "Reference proteome",
+         "taxonomy": {"scientificName": "Saccharomyces cerevisiae (strain ATCC 204508 / S288c)",
+                      "taxonId": 559292, "commonName": "Baker's yeast"},
+         "proteinCount": 6067}
+YEAST_OTHER = {"id": "UP000032948", "proteomeType": "Other proteome",
+               "taxonomy": {"scientificName": "Saccharomyces cerevisiae YJM456", "taxonId": 1294312},
+               "proteinCount": 5475}
+# What UniProt's proteome_type query values match (the numbers match nothing)
+PROTEOME_TYPES = {
+    "REFERENCE": lambda label: label.lower().startswith("reference"),
+    "NON_REFERENCE": lambda label: not label.lower().startswith("reference"),
+}
 HUMAN = {"id": "UP000005640", "proteomeType": "Reference and representative proteome",
          "taxonomy": {"scientificName": "Homo sapiens", "taxonId": 9606, "commonName": "Human"},
          "proteinCount": 82485}
@@ -36,6 +49,14 @@ FASTA = {
     True: ">sp|P0A7V8|RS4_ECOLI 30S ribosomal protein S4\nMARYLGPKLK\n"
           ">sp|P0A7W1|RS5_ECOLI 30S ribosomal protein S5\nMAHIEKQAGE\n",
 }
+
+ENTRIES = {
+    "P02768": ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTFISLL\n",
+    "P00915": ">sp|P00915|CAH1_HUMAN Carbonic anhydrase 1\nMASPDWGYDD\n",
+    "P0A7V8": ">sp|P0A7V8|RS4_ECOLI 30S ribosomal protein S4\nMARYLGPKLK\n",
+    "P10636": ">sp|P10636|TAU_HUMAN Microtubule-associated protein tau\nMAEPRQEFEV\n",
+}
+ISOFORM = ">sp|P10636-8|TAU_HUMAN Isoform Tau-F of Microtubule-associated protein tau\nMAEPRQEF\n"
 
 
 @pytest.fixture
@@ -63,8 +84,14 @@ def server(monkeypatch):
             query = q.get("query", "")
             reviewed = "reviewed:true" in query
             if url.path == "/proteomes/search":
-                found = [p for p in PROTEOMES if "proteome_type:1" not in query
-                         or p["proteomeType"].startswith("Reference")]
+                found = list(PROTEOMES)
+                if "Saccharomyces" in query or "559292" in query:
+                    found = [YEAST_OTHER, YEAST]
+                types = re.findall(r"proteome_type:(\w+)", query)
+                if types:
+                    found = [p for p in found
+                             if any(PROTEOME_TYPES.get(t, lambda _: False)(p["proteomeType"])
+                                    for t in types)]
                 if query == "(human*)":  # a common name is matched in every field
                     found = [HUMAN]
                 if "noth" in query or ("hum" in query and "organism_name" in query):
@@ -78,6 +105,15 @@ def server(monkeypatch):
                 n = FASTA[reviewed].count(">")
                 self._send(json.dumps({"results": []}), "application/json",
                            {"x-total-results": str(n)})
+            elif url.path == "/uniprotkb/P0A7V8.fasta":
+                self._send(FASTA[True].split(">sp|P0A7W1")[0], "text/plain")
+            elif url.path == "/uniprotkb/P10636-8.fasta":
+                self._send(ISOFORM, "text/plain")
+            elif url.path == "/uniprotkb/stream" and "accession:" in query:
+                # Entries by accession: the known ones, in UniProt's order
+                asked = [a for a in query.strip("()").replace("accession:", "").split(" OR ")]
+                self._send("".join(ENTRIES[a] for a in sorted(asked) if a in ENTRIES),
+                           "text/plain")
             elif url.path == "/uniprotkb/stream":
                 self._send(FASTA[reviewed], "text/plain")
             elif url.path == "/busy" and sum(p == "/busy" for p, _ in seen) < 3:
@@ -104,7 +140,7 @@ def server(monkeypatch):
 
 def test_queries():
     assert uniprot.proteome_query("9606") == \
-        "(organism_id:9606 OR taxonomy_id:9606) AND (proteome_type:1)"
+        "(organism_id:9606 OR taxonomy_id:9606) AND (proteome_type:REFERENCE)"
     assert uniprot.proteome_query(' Homo "sapiens" ', reference_only=False) == \
         "(organism_name:Homo AND organism_name:sapiens)"
     assert uniprot.proteome_query("E. coli", reference_only=False) == \
@@ -132,6 +168,15 @@ def test_search_puts_reference_proteomes_first(server):
     assert found[0].label() == ("Escherichia coli (strain K12) · UP000000625 · taxon 83333 · "
                                 "4,402 proteins · Reference and representative proteome")
     assert [p.upid for p in uniprot.search_proteomes("Escherichia coli")] == ["UP000000625"]
+
+
+def test_reference_proteome_that_is_not_representative(server):
+    """A reference proteome that is not also representative (baker's yeast S288c)
+    is found by the reference search, by name and by taxonomy ID."""
+    for text in ("Saccharomyces cerevisiae", "559292"):
+        found = uniprot.search_proteomes(text)
+        assert [p.upid for p in found] == ["UP000002311"]
+        assert found[0].is_reference
 
 
 def test_search_finds_abbreviations_and_common_names(server):
@@ -167,6 +212,62 @@ def test_download(server, tmp_path):
     assert server.seen[-1][1]["includeIsoform"] == "true"
 
 
+def test_entry_fasta(server):
+    record = uniprot.entry_fasta("P0A7V8")
+    assert record.startswith(">sp|P0A7V8|RS4_ECOLI")
+    assert record.splitlines()[1] == "MARYLGPKLK"
+    # An unknown entry is UniProt's 400/404, not a record
+    with pytest.raises(uniprot.UniProtError):
+        uniprot.entry_fasta("Q99999")
+    # Not an accession: refused before any request
+    asked = len(server.seen)
+    for text in ("", "P0A7V", "sp|P0A7V8|RS4_ECOLI", "P0A7V8/../x"):
+        with pytest.raises(ValueError):
+            uniprot.entry_fasta(text)
+    assert len(server.seen) == asked
+
+
+def test_parse_accessions():
+    assert uniprot.parse_accessions(" P02768, P00915;\nP02768  P10636-8 ") == [
+        "P02768", "P00915", "P10636-8"]
+    assert uniprot.parse_accessions("") == []
+    with pytest.raises(ValueError, match="ALBU_HUMAN"):
+        uniprot.parse_accessions("P02768 ALBU_HUMAN")
+    assert len(set(uniprot.UPS_STANDARD)) == 48
+    assert all(uniprot.ACCESSION.fullmatch(a) for a in uniprot.UPS_STANDARD)
+    assert uniprot.entries_query(["P02768", "P00915"]) == "(accession:P02768 OR accession:P00915)"
+    with pytest.raises(ValueError):
+        uniprot.entries_query([])
+
+
+def test_add_entries(server, tmp_path):
+    dest = tmp_path / "db.fasta"
+    dest.write_text(FASTA[True])
+    # P0A7V8 is in the proteome already, Q99999 is unknown
+    added, missing = uniprot.add_entries(["P02768", "P0A7V8", "Q99999", "P00915"], dest)
+    assert (added, missing) == (2, ["Q99999"])
+    text = dest.read_text()
+    assert text.startswith(FASTA[True])
+    assert text.count(">sp|P0A7V8|") == 1
+    assert ">sp|P02768|ALBU_HUMAN" in text and ">sp|P00915|CAH1_HUMAN" in text
+    assert text.count(">") == 4
+    # Adding them again changes nothing
+    assert uniprot.add_entries(["P02768"], dest) == (0, [])
+    assert dest.read_text() == text
+
+
+def test_add_entries_fetches_an_isoform_as_itself(server, tmp_path):
+    dest = tmp_path / "db.fasta"
+    added, missing = uniprot.add_entries(["P10636", "P10636-8", "P10636-99"], dest)
+    assert (added, missing) == (2, ["P10636-99"])
+    text = dest.read_text()
+    assert ">sp|P10636|TAU_HUMAN" in text and ">sp|P10636-8|TAU_HUMAN" in text
+    # The isoform alone: the canonical entry is not added in its place
+    other = tmp_path / "iso.fasta"
+    assert uniprot.add_entries(["P10636-8"], other) == (1, [])
+    assert other.read_text() == ISOFORM
+
+
 def test_busy_server_is_retried(server, monkeypatch):
     assert uniprot._get("/busy", {}).status_code == 200
     assert sum(p == "/busy" for p, _ in server.seen) == 3
@@ -182,7 +283,9 @@ def test_requests_are_spaced(monkeypatch):
     monkeypatch.setattr(uniprot, "_sleep", waits.append)
     uniprot._last_request[0] = uniprot.time.monotonic()
     uniprot._wait_turn()
-    assert waits and 0 < waits[0] <= 0.2
+    # The wait is MIN_INTERVAL minus the time since the last request; on a
+    # coarse clock (Windows) that difference can be 0.2 plus rounding error
+    assert waits and 0 < waits[0] <= 0.2 + 1e-6
 
 
 def test_errors_leave_no_file(server, tmp_path, monkeypatch):
@@ -253,6 +356,23 @@ def test_widget_downloads_and_selects(server, tmp_path):
     assert "with 7 proteins" in at.success[0].value
     params = json.loads((wf / "params.json").read_text())
     assert params["fasta-file"] == str(wf / "input-files" / "fasta-file" / name)
+
+    # A spike-in: the UPS button fills the field, typed accessions are kept
+    at.text_area(key="uniprot-fasta-file-extra").input("P02768 nonsense").run()
+    assert "nonsense" in at.error[0].value
+    at.text_area(key="uniprot-fasta-file-extra").input("P02768").run()
+    at.button(key="uniprot-fasta-file-ups").click().run()
+    typed = at.text_area(key="uniprot-fasta-file-extra").value.split()
+    assert typed[0] == "P02768" and len(typed) == 48  # P02768 is in UPS too
+    at.text_area(key="uniprot-fasta-file-extra").input("P02768 P00915 Q99999").run()
+    assert "and 3 more" in at.caption[-1].value
+    at.button(key="uniprot-fasta-file-download").click().run()
+    assert not at.exception
+    name = "UP000000625_Escherichia_coli_strain_K12_all_plus3.fasta"
+    text = (wf / "input-files" / "fasta-file" / name).read_text()
+    assert text.count(">") == 9 and "ALBU_HUMAN" in text
+    assert "with 9 proteins" in at.success[0].value
+    assert "no entry Q99999" in at.success[0].value
 
 
 def _choice_app(workflow_dir, base_url, selected):

@@ -18,13 +18,15 @@ import os
 import re
 import tempfile
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 
 FOLDERS_FILE = "input-folders.json"
-# Sessions are threads of one server process: one save at a time, so two
-# sessions on one workspace do not drop each other's folders
+# Sessions are threads of one server process, an import runs in a process of
+# its own: one load, merge and store at a time across both (a thread lock and
+# a lock on a file beside the registry), so no writer drops another's folders
 _LOCK = threading.Lock()
 
 _COMPRESSION = re.compile(r"\.(gz|bz2|xz|zip)$", re.IGNORECASE)
@@ -37,6 +39,9 @@ _REPLICATE = re.compile(
 )
 _TECHNICAL = re.compile(r"^(?:tr|tech|techrep)(\d{1,3})$", re.IGNORECASE)
 _NUMBER = re.compile(r"^\d{1,3}$")
+# A run measured again: its number with a, b or c (12b, 03a); never a unit
+# such as a fold (5x) or a time point (5h, 30m, 7d)
+_REINJECTED = re.compile(r"^(\d{1,3})[a-cA-C]$")
 _LETTERS_NUMBER = re.compile(r"^([A-Za-z]+?)(\d{1,3})$")
 
 
@@ -68,6 +73,24 @@ def load_folders(workflow_dir: Union[str, Path], key: str) -> Dict[str, str]:
     return {str(f): str(d).strip() for f, d in folders.items() if str(d).strip()}
 
 
+@contextmanager
+def _locked(workflow_dir):
+    with _LOCK:
+        try:
+            import fcntl
+        except ImportError:  # Windows: the desktop app has one server process
+            yield
+            return
+        path = Path(workflow_dir, f".{FOLDERS_FILE}.lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def save_folders(workflow_dir: Union[str, Path], key: str, folders: Dict[str, str]) -> None:
     """Store the folders of upload ``key``; an empty folder name takes the file out."""
     clean = {
@@ -75,26 +98,46 @@ def save_folders(workflow_dir: Union[str, Path], key: str, folders: Dict[str, st
         for f, d in folders.items()
         if d is not None and str(d).strip()
     }
-    path = folders_path(workflow_dir)
-    with _LOCK:
+    with _locked(workflow_dir):
         data = _load_all(workflow_dir)
         if clean:
             data[key] = dict(sorted(clean.items()))
         else:
             data.pop(key, None)
-        if data:
-            # Written whole, then moved in place: a reader never sees half a file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump(data, handle, indent=2)
-                os.replace(tmp, path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-        elif path.exists():
-            path.unlink()
+        _store(workflow_dir, data)
+
+
+def add_to_folder(workflow_dir: Union[str, Path], key: str, names: Sequence[str],
+                  folder: str) -> None:
+    """Put the files ``names`` of upload ``key`` in ``folder``, keeping the
+    folders of the other files (an import labels the files it brings)."""
+    folder = str(folder or "").strip()
+    names = [_name(n) for n in names if n]
+    if not folder or not names:
+        return
+    with _locked(workflow_dir):
+        data = _load_all(workflow_dir)
+        current = data.get(key) if isinstance(data.get(key), dict) else {}
+        current = {**current, **{n: folder for n in names}}
+        data[key] = dict(sorted(current.items()))
+        _store(workflow_dir, data)
+
+
+def _store(workflow_dir, data: dict) -> None:
+    path = folders_path(workflow_dir)
+    if data:
+        # Written whole, then moved in place: a reader never sees half a file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    elif path.exists():
+        path.unlink()
 
 
 def rename_folder(workflow_dir, key: str, old: str, new: str) -> None:
@@ -138,6 +181,7 @@ class _Parsed:
     tokens: List[str]
     replicate: Optional[int]
     fraction: Optional[int]
+    reinjected: bool = False
 
 
 def _stem(name: str) -> str:
@@ -145,9 +189,10 @@ def _stem(name: str) -> str:
     return _EXTENSION.sub("", name)
 
 
-def _parse(name: str, split_letters: bool) -> _Parsed:
+def _parse(name: str, split_letters: bool, reinjection: bool = True) -> _Parsed:
     tokens = [t for t in _SEPARATORS.split(_stem(name)) if t]
     replicate = fraction = None
+    reinjected = False
     kept = []
     for t in tokens:
         if fraction is None and _FRACTION.match(t):
@@ -160,12 +205,41 @@ def _parse(name: str, split_letters: bool) -> _Parsed:
             kept.append(t)
     if replicate is None and len(kept) > 1 and _NUMBER.match(kept[-1]):
         replicate = int(kept.pop())
+    elif (
+        reinjection
+        and replicate is None
+        and len(kept) > 1
+        and _REINJECTED.match(kept[-1])
+    ):
+        replicate = int(_REINJECTED.match(kept.pop()).group(1))
+        reinjected = True
     elif replicate is None and split_letters and kept:
         m = _LETTERS_NUMBER.match(kept[-1])
         if m:
             kept[-1] = m.group(1)
             replicate = int(m.group(2))
-    return _Parsed(name, kept, replicate, fraction)
+    return _Parsed(name, kept, replicate, fraction, reinjected)
+
+
+def _parse_all(names: Sequence[str], split_letters: bool) -> List[_Parsed]:
+    """Each name parsed; a letter after the number counts as a run measured
+    again only when other names end in a plain number."""
+    parsed = [_parse(n, split_letters) for n in names]
+    if any(p.reinjected for p in parsed) and not any(
+        p.replicate is not None and not p.reinjected for p in parsed
+    ):
+        parsed = [_parse(n, split_letters, reinjection=False) for n in names]
+    return parsed
+
+
+def _replicates_from_names(parsed: List[_Parsed]) -> bool:
+    """Whether the replicates read from the names can be kept: every run has
+    one and no two runs share replicate and fraction, except a run measured
+    again (12b, 12c), which is a technical replicate of the run it repeats."""
+    if any(p.replicate is None for p in parsed):
+        return False
+    plain = [(p.replicate, p.fraction or 1) for p in parsed if not p.reinjected]
+    return len(set(plain)) == len(plain)
 
 
 def _drop_identifiers(parsed: List[_Parsed]) -> None:
@@ -209,7 +283,10 @@ def suggest_groups(files: Sequence[str]) -> List[Suggestion]:
     Separators are ``_``, ``-``, ``.`` and spaces. A token such as ``R2``,
     ``rep2`` or ``BR2`` is the replicate, ``F3`` or ``frac3`` the fraction,
     ``TR1`` a technical replicate (left out); otherwise a short number at the
-    end is the replicate. Tokens all names share are left out of the group
+    end is the replicate, also with ``a``, ``b`` or ``c`` after it, which
+    marks a run measured again (``12b``, a technical replicate of ``12``
+    when that run is there too; a time point such as ``5h`` stays part of
+    the group). Tokens all names share are left out of the group
     name, and so are numbers or dates found in one name only. Returns an
     empty list when the names show no grouping (fewer than two groups, or
     no group with two files).
@@ -218,7 +295,7 @@ def suggest_groups(files: Sequence[str]) -> List[Suggestion]:
     if len(names) < 3:
         return []
     for split_letters in (False, True):
-        parsed = [_parse(n, split_letters) for n in names]
+        parsed = _parse_all(names, split_letters)
         labels = _labels(parsed)
         if not _valid(labels):
             _drop_identifiers(parsed)
@@ -236,8 +313,7 @@ def _number(parsed: List[_Parsed], labels: List[str]) -> List[Suggestion]:
         by_group.setdefault(label, []).append(i)
     replicate: Dict[int, int] = {}
     for idx in by_group.values():
-        read = [(parsed[i].replicate, parsed[i].fraction or 1) for i in idx]
-        if all(r is not None for r, _ in read) and len(set(read)) == len(read):
+        if _replicates_from_names([parsed[i] for i in idx]):
             for i in idx:
                 replicate[i] = parsed[i].replicate
             continue
@@ -287,9 +363,8 @@ def design_rows(
     for n, c in condition.items():
         by_condition.setdefault(c, []).append(n)
     for c, members in by_condition.items():
-        parsed = [_parse(n, True) for n in members]
-        read = [(p.replicate, p.fraction or 1) for p in parsed]
-        from_names = all(r is not None for r, _ in read) and len(set(read)) == len(read)
+        parsed = _parse_all(members, True)
+        from_names = _replicates_from_names(parsed)
         ordered = sorted(members, key=natural_key)
         for p in parsed:
             if from_names:

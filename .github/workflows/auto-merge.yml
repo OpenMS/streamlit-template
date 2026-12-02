@@ -1,7 +1,20 @@
-# Review queue: dependabot patch and minor updates merge themselves once the
-# required checks pass. Major updates, and everything else, wait for a human.
-# See docs/review-queue.md. Clean template-sync PRs are set to auto-merge by
-# template-sync.yml itself.
+# Review queue for Dependabot PRs (docs/review-queue.md). Clean template-sync
+# PRs are set to auto-merge by template-sync.yml itself.
+#
+#   scope   In an app made from the template, a PR that changes only files the
+#           app takes from the template (everything not in sync.app_owned of
+#           app.yaml, requirements.txt and .github/ among them) is closed with
+#           a comment: the same update comes with the next template sync, and
+#           merging it in the app would make that sync conflict. Never runs in
+#           the template itself.
+#   merge   Every other PR is set to auto-merge (squash):
+#             pip             any update, major ones too. The required checks
+#                             (tests, builds) decide whether it works; a major
+#                             update that needs code changes fails them and
+#                             waits for a person.
+#             github-actions  patch and minor only. A major update of an action
+#                             can change its inputs or runtime in ways the
+#                             required checks do not cover.
 #
 # Auto-merge is enabled only where the base branch has required status checks:
 # without them, GitHub would merge the PR before any test ran.
@@ -11,14 +24,85 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
 
-permissions:
-  contents: write
-  pull-requests: write
+# Each job asks for what it uses: scope reads the PR's files and may close
+# it, merge turns on auto-merge.
+permissions: {}
 
 jobs:
-  dependabot:
+  scope:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      owner: ${{ steps.scope.outputs.owner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      IS_TEMPLATE: ${{ github.repository == 'OpenMS/streamlit-template' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: env.IS_TEMPLATE != 'true'
+        with:
+          python-version: "3.11"
+      - name: Find who owns the changed files
+        id: scope
+        run: |
+          if [ "$IS_TEMPLATE" = "true" ] || [ ! -f app.yaml ]; then
+            echo "owner=app" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          pip install --quiet pyyaml
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > /tmp/files.txt
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import fnmatch, yaml
+          # The same default as template-sync.yml when sync.app_owned is absent.
+          default = ["app.yaml", "app.py", "settings.json", "default-parameters.json",
+                     "presets.json", "parameter-names.json", "contributors.json", "README.md", "content/*",
+                     "src/Workflow.py",
+                     "src/python-tools/*", "example-data/*", "assets/*", "k8s/overlays/*",
+                     "requirements-app.txt", "requirements-nodeps.txt"]
+          spec = yaml.safe_load(open("app.yaml", encoding="utf-8")) or {}
+          sync = spec.get("sync") or {}
+          owned = sync["app_owned"] if "app_owned" in sync else default
+          template = (spec.get("template") or {}).get("repository") or "OpenMS/streamlit-template"
+          files = [l.strip() for l in open("/tmp/files.txt") if l.strip()]
+          app_files = [f for f in files if any(fnmatch.fnmatch(f, p) for p in owned)]
+          print("owner=" + ("app" if app_files or not files else "template"))
+          print("template=" + template)
+          PY
+      - name: Close a PR the template sync brings
+        if: steps.scope.outputs.owner == 'template'
+        env:
+          TEMPLATE: ${{ steps.scope.outputs.template }}
+        run: |
+          # The template's own Dependabot PR for the same update, if one is open.
+          t=$(gh pr list -R "$TEMPLATE" --author app/dependabot --state open \
+                --search "\"${PR_TITLE}\" in:title" --json url --jq '.[0].url // empty' 2>/dev/null) || t=""
+          [ -n "$t" ] || t="https://github.com/${TEMPLATE}/pulls/app%2Fdependabot"
+          {
+            echo "Every file this PR changes is taken from the template (not in \`sync.app_owned\` of app.yaml), so this update comes with the template sync instead: ${t}"
+            echo
+            echo "Merging it here would make the next template sync conflict on the same lines. Closing it; see docs/review-queue.md."
+            echo
+            echo "---"
+            echo "_Generated by the Auto-merge workflow_"
+          } > /tmp/comment.md
+          gh pr close "$PR_URL" --comment "$(cat /tmp/comment.md)"
+
+  merge:
+    needs: scope
+    if: needs.scope.outputs.owner == 'app'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       PR_URL: ${{ github.event.pull_request.html_url }}
@@ -26,22 +110,19 @@ jobs:
     steps:
       - name: Read the update type
         id: meta
-        uses: dependabot/fetch-metadata@v2
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2.5.0
         with:
           github-token: ${{ github.token }}
-
-      - name: Enable auto-merge for patch and minor updates
+      - name: Enable auto-merge
+        # update-type is empty for a raised lower bound (>=) and for some
+        # groups; for pip that is still an update the checks can judge.
         if: >-
-          steps.meta.outputs.update-type == 'version-update:semver-patch' ||
-          steps.meta.outputs.update-type == 'version-update:semver-minor'
+          steps.meta.outputs.package-ecosystem == 'pip' ||
+          (steps.meta.outputs.package-ecosystem == 'github_actions' &&
+           (steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+            steps.meta.outputs.update-type == 'version-update:semver-minor'))
         run: |
-          set -euo pipefail
-          a=$(gh api "repos/${GITHUB_REPOSITORY}/rules/branches/${BASE}" \
-                --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length' 2>/dev/null) || a=0
-          b=$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BASE}" \
-                --jq '(.protection.required_status_checks.contexts // []) | length' 2>/dev/null) || b=0
-          if [ $(( ${a:-0} + ${b:-0} )) -eq 0 ]; then
-            echo "::notice::${BASE} has no required status checks; leaving ${PR_URL} for a human. See docs/review-queue.md."
-            exit 0
-          fi
+          a=$(gh api "repos/${GITHUB_REPOSITORY}/rules/branches/${BASE}" --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]] | length' 2>/dev/null) || a=0
+          b=$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BASE}" --jq '(.protection.required_status_checks.contexts // []) | length' 2>/dev/null) || b=0
+          if [ $(( ${a:-0} + ${b:-0} )) -eq 0 ]; then echo "::notice::${BASE} has no required status checks; leaving ${PR_URL} for a human. See docs/review-queue.md."; exit 0; fi
           gh pr merge "$PR_URL" --auto --squash
