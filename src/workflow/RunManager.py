@@ -30,7 +30,7 @@ import zipfile
 import zlib
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from .file_lock import file_lock
 
@@ -326,7 +326,12 @@ class RunManager:
         shutil.rmtree(removed, ignore_errors=True)
         return True
 
-    def zip(self, run_id: str, exclude: Optional[list[str]] = None) -> Path:
+    def zip(
+        self,
+        run_id: str,
+        exclude: Optional[list[str]] = None,
+        only: Optional[Iterable] = None,
+    ) -> Path:
         """
         Pack a run's results, parameters and logs into
         ``<workflow_dir>/downloads/<run_id>.zip`` and return the path.
@@ -334,10 +339,13 @@ class RunManager:
         Args:
             exclude: File or folder names to leave out (glob patterns allowed),
                 e.g. caches such as ``["insight_cache"]``.
+            only: Paths relative to the run folder: pack just these files (the
+                ones a user ticked). The processing report is added either way.
         """
         from fnmatch import fnmatch
 
         exclude = list(exclude or [])
+        wanted = None if only is None else {Path(p).as_posix() for p in only}
         run_dir = self.run_dir(run_id)
         zip_path = Path(self.workflow_dir, "downloads", f"{run_id}.zip")
         zip_path.parent.mkdir(parents=True, exist_ok=True)
@@ -350,6 +358,8 @@ class RunManager:
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf:
                 for path in sorted(run_dir.rglob("*")):
                     rel = path.relative_to(run_dir)
+                    if wanted is not None and rel.as_posix() not in wanted:
+                        continue
                     if path.is_file() and not any(
                         fnmatch(part, p) for part in rel.parts for p in exclude
                     ):
