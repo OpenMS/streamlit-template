@@ -54,6 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Lists a pull request's files for `ci.pr_images_always: false`.
+      pull-requests: read
     outputs:
       list: ${{ steps.images.outputs.list }}
       kind: ${{ steps.images.outputs.kind }}
@@ -78,6 +80,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEFERRABLE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           all='["full-amd64","simple-amd64","full-arm64","simple-arm64"]'
@@ -106,6 +110,30 @@ jobs:
             [ "$(yq '.ci.apptainer' app.yaml | tr '[:upper:]' '[:lower:]')" = false ] && apptainer_tests=false
           fi
           echo "kind tests: $kind_tests, Apptainer: $apptainer_tests"
+          # `ci.pr_images_always: false` builds and tests the images of a pull
+          # request only when it changes a file that goes into an image or
+          # into how it is built and deployed. Pushes, tags and manual runs
+          # build as before, so `latest` and releases are unchanged.
+          if [ "$EVENT" = pull_request ] && [ -f app.yaml ] &&
+             [ "$(yq '.ci.pr_images_always' app.yaml | tr '[:upper:]' '[:lower:]')" = false ]; then
+            page=1; files=""
+            while :; do
+              # A renamed file counts by its old name too (previous_filename)
+              batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100&page=$page")
+              count=$(jq 'length' <<< "$batch")
+              [ "$count" -eq 0 ] && break
+              files="$files$(jq -r '.[] | .filename, (.previous_filename // empty)' <<< "$batch")"$'\n'
+              [ "$count" -lt 100 ] && break
+              page=$((page + 1))
+            done
+            relevant=$(grep -E '^(Dockerfile[^/]*|docker/.*|docker-compose\.ya?ml|requirements[^/]*\.txt|conda-requirements\.txt|k8s/.*|app\.yaml|settings\.json|app\.py|\.streamlit/.*|static/.*|hooks/.*|entrypoint\.sh|clean-up-workspaces\.py|\.github/workflows/(build-and-test|build-image)\.yml|\.github/scripts/(ci-assertions|fetch-helm-charts)\.sh)$' <<< "$files" || true)
+            if [ -z "$relevant" ]; then
+              echo "This pull request changes no Dockerfile, requirements, deployment or image build file, so no image is built or tested (ci.pr_images_always: false in app.yaml)." | tee -a "$GITHUB_STEP_SUMMARY"
+              list='[]'; kind_tests=false; apptainer_tests=false
+            else
+              echo "Image files changed:"; echo "$relevant"
+            fi
+          fi
           # The push of a release's tag builds nothing when the app builds
           # desktop installers: build-desktop-app.yaml builds this release's
           # images once its installers are uploaded, so they bundle the
