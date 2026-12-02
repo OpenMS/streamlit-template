@@ -1,7 +1,7 @@
 """OpenMS-Insight image downloads follow the sidebar's "image export format".
 
 page_setup() hands the selectbox value to openms_insight.set_image_format().
-The template does not depend on openms-insight, so the package is replaced
+The installed openms-insight is replaced
 here by a fake module in ``sys.modules`` (restored by monkeypatch after each
 test), and the call must be a no-op when the package is missing or is a
 release without set_image_format.

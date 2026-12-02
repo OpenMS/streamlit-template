@@ -5,9 +5,12 @@ description: Use when bumping openms-insight (the Vue-based Table, LinePlot, Hea
 
 # Upgrade openms-insight
 
-openms-insight is not a template dependency; each app pins it in its own
-`requirements.txt` (for example `openms-insight==0.3.1`). An upgrade therefore
-runs per app, in one PR per app, with the same steps.
+openms-insight is a template dependency: the template's `requirements.txt` pins
+it exactly (for example `openms-insight==0.7.12`), and every app takes that pin
+through the template sync. An app does not pin it again in `requirements-app.txt`;
+two different `==` pins of one package make pip fail. An upgrade is therefore one
+template PR, followed by the template sync in each app, where the steps below are
+checked again against the app's own views.
 
 ## Steps
 
@@ -20,8 +23,10 @@ runs per app, in one PR per app, with the same steps.
    ```bash
    grep -rn "openms_insight\|from openms_insight\|show_insight_table" --include='*.py' .
    ```
-3. **Bump the pin** (exact `==` pin, not `>=`: an unpinned Insight upgrade has
-   changed views under a running deployment before) and install it.
+3. **Bump the pin** in the template's `requirements.txt` (exact `==` pin, not
+   `>=`: an unpinned Insight upgrade has changed views under a running
+   deployment before) and install it. A release needs a version published on
+   PyPI.
 4. **Adapt call sites** to renamed or removed arguments.
 5. **Prove it renders and links.** AppTest cannot see Insight components, so
    tests passing proves nothing about the views. Start the app, open every
@@ -32,7 +37,8 @@ runs per app, in one PR per app, with the same steps.
    version where the layout matters.
 6. **Theme**: check both light and dark theme; Insight reads the theme from
    Streamlit's render args.
-7. **PR** per app, listing the views checked.
+7. **PR** to the template, listing the views checked; then the template sync
+   PR per app, listing that app's views checked.
 
 ## Several apps at once
 

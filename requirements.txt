@@ -151,3 +151,7 @@ pyyaml>=6.0
 
 # Writes the processing report of a run as PDF (src/workflow/processing_report.py)
 reportlab>=4.0
+
+# Insight components of the shared Viewer and the visualization library (src/viz/).
+# Pinned exactly: the apps take this pin from the template and do not pin it again.
+openms-insight==0.7.12
