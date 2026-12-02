@@ -93,6 +93,12 @@ body:has([class*="-run-button-bar"]) .st-key-openms-import-badge { bottom: 88px;
   [data-testid="stMain"] [data-testid="stPlotlyChart"] { background: #2b2627; box-shadow: none; }
 }
 
+/* Streamlit dims an element while the script reruns. An openms-insight view
+   keeps showing its data and updates itself when the new data arrives, so
+   dimming it only makes a click flicker: keep these views at full opacity. */
+[data-testid="stMain"] [data-stale="true"]:has(> iframe[title*="openms_insight"]),
+[data-testid="stMain"] [data-stale="true"]:has(> div > iframe[title*="openms_insight"]) { opacity: 1 !important; transition: none !important; }
+
 /* Expanders and the version box as soft rounded panels */
 [data-testid="stExpander"] details { border-radius: 16px; border: none; background: rgba(255, 255, 255, .6); }
 .version-box { border-radius: 16px !important; border: none !important; background: rgba(255, 255, 255, .6); font-size: .78rem; text-align: left !important; }
