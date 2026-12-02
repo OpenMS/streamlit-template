@@ -3682,14 +3682,16 @@ Started: {status.get('started_at', 'N/A')}""")
         self, exclude: list[str] | None = None, results_dir: str | Path | None = None
     ) -> None:
         """
-        Offer every file under the workflow's results directory for download.
+        Offer the files under the workflow's results directory for download.
 
-        Lists the files, lets the user download any single one, and builds a
-        ZIP of the chosen result folders on request. Only the selected file (or
-        the ZIP) is read into memory, so large result sets stay cheap to render.
+        Lists every file with a tick box (all ticked at first; **All**, **None**
+        and one button per file type set the ticks at once), and downloads the
+        ticked ones: a single file as it is, several as a ZIP prepared on
+        request. Only the chosen file (or the ZIP) is read into memory, so large
+        result sets stay cheap to render.
 
         A local install exports instead: the user sets a folder at the top and
-        one button copies every listed file to ``<folder>/<workflow>-results``.
+        one button copies the ticked files to ``<folder>/<workflow>-results``.
 
         Args:
             exclude: Names of files or folders to leave out (matched against
@@ -3698,6 +3700,8 @@ Started: {status.get('started_at', 'N/A')}""")
             results_dir: Directory to offer. Defaults to ``<workflow_dir>/results``.
         """
         from fnmatch import fnmatch
+
+        from src.common.file_picker import download_label, pick_files, zip_files
 
         results_dir = Path(results_dir or Path(self.workflow_dir, "results"))
         exclude = list(exclude or [])
@@ -3710,108 +3714,77 @@ Started: {status.get('started_at', 'N/A')}""")
             for path in sorted(results_dir.rglob("*")):
                 rel = path.relative_to(results_dir)
                 if path.is_file() and not excluded(rel):
-                    files.append(rel)
+                    files.append((path, rel))
 
         if not files:
             st.info("No results yet. Run the workflow first.")
             return
 
-        def folder_of(rel: Path) -> str:
-            return rel.parts[0] if len(rel.parts) > 1 else "."
-
-        def human_size(n_bytes: float) -> str:
-            for unit in ["B", "KB", "MB", "GB"]:
-                if n_bytes < 1024 or unit == "GB":
-                    return f"{n_bytes:.0f} {unit}" if unit == "B" else f"{n_bytes:.1f} {unit}"
-                n_bytes /= 1024
-
-        key_prefix = f"results-download-{Path(self.workflow_dir).name}"
+        name = Path(self.workflow_dir).name
+        key_prefix = f"results-download-{name}"
         local = st.session_state.get("location") == "local"
         if local:
             export_dir = export_folder_input(key_prefix)
 
-        st.dataframe(
-            [
-                {
-                    "Folder": folder_of(rel),
-                    "File": rel.relative_to(folder_of(rel)).as_posix(),
-                    "Size": human_size(Path(results_dir, rel).stat().st_size),
-                    "Modified": datetime.fromtimestamp(
-                        Path(results_dir, rel).stat().st_mtime
-                    ).strftime("%Y-%m-%d %H:%M"),
-                }
-                for rel in files
-            ],
-            hide_index=True,
-            width="stretch",
+        st.markdown("**Tick the files you want**")
+        picked = pick_files(
+            files,
+            key=key_prefix,
+            cache_path=Path(self.workflow_dir, "downloads", ".tables"),
         )
 
         if local:
             if st.button(
-                "📤 Export",
+                f"📤 {download_label(len(picked), len(files), 'Export')}",
                 type="primary",
+                disabled=not picked,
                 key=f"{key_prefix}-export",
                 width="stretch",
             ):
-                export_files(
-                    [(Path(results_dir, rel), rel) for rel in files],
-                    Path(export_dir, f"{Path(self.workflow_dir).name}-results"),
-                )
+                export_files(picked, Path(export_dir, f"{name}-results"))
             return
 
-        c1, c2 = st.columns(2)
+        if not picked:
+            st.button("⬇️ Download", disabled=True, key=f"{key_prefix}-none", width="stretch",
+                      help="Tick at least one file.")
+            return
 
-        with c1:
-            st.markdown("**Single file**")
-            selected = st.selectbox(
-                "File",
-                files,
-                format_func=lambda rel: rel.as_posix(),
-                key=f"{key_prefix}-file",
-                label_visibility="collapsed",
+        if len(picked) == 1:
+            source, rel = picked[0]
+            st.download_button(
+                f"⬇️ Download {rel.name}",
+                data=source.read_bytes(),
+                file_name=rel.name,
+                type="primary",
+                key=f"{key_prefix}-file-button",
+                width="stretch",
             )
-            if selected is not None:
-                st.download_button(
-                    "⬇️ Download file",
-                    data=Path(results_dir, selected).read_bytes(),
-                    file_name=Path(selected).name,
-                    key=f"{key_prefix}-file-button",
-                    width="stretch",
-                )
+            return
 
-        with c2:
-            st.markdown("**ZIP archive**")
-            folders = sorted({folder_of(rel) for rel in files})
-            chosen = st.multiselect(
-                "Folders",
-                folders,
-                default=folders,
-                key=f"{key_prefix}-folders",
-                label_visibility="collapsed",
-            )
-            zip_path = Path(self.workflow_dir, "downloads", "results.zip")
-            prepared_key = f"{key_prefix}-prepared"
+        zip_path = Path(self.workflow_dir, "downloads", "results.zip")
+        prepared_key = f"{key_prefix}-prepared"
+        # Keyed on the folder too: a multi-run workflow offers one run at a time.
+        wanted = (str(results_dir), sorted(rel.as_posix() for _, rel in picked))
+        ready = st.session_state.get(prepared_key) == wanted and zip_path.exists()
+        if not ready:
             if st.button(
-                "📦 Prepare ZIP",
-                disabled=not chosen,
+                f"📦 Prepare ZIP of {len(picked)} files",
+                type="primary",
                 key=f"{key_prefix}-zip",
                 width="stretch",
             ):
-                zip_path.parent.mkdir(parents=True, exist_ok=True)
-                selected_files = [rel for rel in files if folder_of(rel) in chosen]
-                with st.spinner(f"Compressing {len(selected_files)} files..."):
-                    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                        for rel in selected_files:
-                            zip_file.write(Path(results_dir, rel), Path("results", rel))
-                # Keyed on the folder too: a multi-run workflow offers one run at a time.
-                st.session_state[prepared_key] = (str(results_dir), sorted(chosen))
-            if st.session_state.get(prepared_key) == (str(results_dir), sorted(chosen)) and zip_path.exists():
-                with open(zip_path, "rb") as f:
-                    st.download_button(
-                        "⬇️ Download ZIP",
-                        data=f,
-                        file_name=f"{Path(self.workflow_dir).name}-results.zip",
-                        mime="application/zip",
-                        key=f"{key_prefix}-zip-button",
-                        width="stretch",
-                    )
+                with st.spinner(f"Compressing {len(picked)} files..."):
+                    zip_files(picked, zip_path, prefix="results")
+                st.session_state[prepared_key] = wanted
+                st.rerun()
+            return
+        with open(zip_path, "rb") as f:
+            st.download_button(
+                f"⬇️ {download_label(len(picked), len(files))} (ZIP)",
+                data=f,
+                file_name=f"{name}-results.zip",
+                mime="application/zip",
+                type="primary",
+                key=f"{key_prefix}-zip-button",
+                width="stretch",
+            )
