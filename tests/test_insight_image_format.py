@@ -20,6 +20,12 @@ ROOT = Path(__file__).resolve().parents[1]  # AppTest resolves relative paths ag
 
 PAGE = str(ROOT / "content" / "file_upload.py")
 
+# The example app's upload page. An app that replaced the example has no such
+# page and gets this test through the template sync, so it is skipped there.
+pytestmark = pytest.mark.skipif(
+    not Path(PAGE).exists(), reason="the example app's upload page is not part of this app"
+)
+
 
 @pytest.fixture
 def app(tmp_path):
