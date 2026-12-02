@@ -1,0 +1,66 @@
+# Each pod of the app accepts connections only on the port its Service
+# serves: the Streamlit server on 8501, the sync service on 8502. The RQ
+# workers and the nightly cleanup serve nothing, so they accept none.
+# Outgoing connections stay open (Redis, imports from a link, UniProt).
+# As in redis-networkpolicy.yaml, the overlay's commonLabels add
+# `app: <slug>` to each podSelector, so the policies select this app's pods
+# only. A CNI that does not enforce NetworkPolicy ignores them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: streamlit
+  labels:
+    component: streamlit
+spec:
+  podSelector:
+    matchLabels:
+      component: streamlit
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8501
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sync
+  labels:
+    component: sync
+spec:
+  podSelector:
+    matchLabels:
+      component: sync
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8502
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rq-worker
+  labels:
+    component: rq-worker
+spec:
+  podSelector:
+    matchLabels:
+      component: rq-worker
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cleanup
+  labels:
+    component: cleanup
+spec:
+  podSelector:
+    matchLabels:
+      component: cleanup
+  policyTypes:
+    - Ingress
