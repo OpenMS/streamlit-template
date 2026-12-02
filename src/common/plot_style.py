@@ -1,7 +1,7 @@
 """Colours of the OpenMS theme for openms-insight spectra (Streamlit-free).
 
-The template does not depend on openms-insight; apps that draw spectra with it
-pass these as ``styling=`` so their plots match the theme in
+Spectrum components of openms-insight (a template dependency) get these
+passed as ``styling=`` so their plots match the theme in
 .streamlit/config.toml. Peaks are a quiet warm grey, so colour marks only what
 matters: blue for matched (highlighted) peaks and their labels, orange for the
 peak the user picked. The values read on the light and on the dark theme.

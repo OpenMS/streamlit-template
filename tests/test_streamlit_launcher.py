@@ -89,13 +89,18 @@ def test_every_preload_in_settings_is_installed():
 
 
 def test_polars_is_preloaded_when_the_app_depends_on_it():
-    """polars imported first in a page's script thread can crash on Windows."""
+    """polars imported first in a page's script thread can crash on Windows.
+
+    openms-insight brings polars, so it counts too. settings.json is app-owned,
+    so a template sync keeps an app's own preload list; this test runs in every
+    app and catches a list that lost the entry.
+    """
     names = {re.split(r"[<>=!~\[; ]", line.strip(), maxsplit=1)[0].lower()
              for req in ("requirements.txt", "requirements-app.txt", "requirements-nodeps.txt")
              if Path(req).exists()
              for line in Path(req).read_text(encoding="utf-8").splitlines()
              if line.strip() and not line.lstrip().startswith(("#", "-"))}
-    if "polars" in names or "polars-lts-cpu" in names:
+    if names & {"polars", "polars-lts-cpu", "openms-insight"}:
         assert "polars" in streamlit_launcher.settings_preload("settings.json")
 
 
