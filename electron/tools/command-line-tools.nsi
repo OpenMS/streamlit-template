@@ -3,7 +3,8 @@
 ; admin rights, and puts the tools on the user's PATH.
 ;
 ;   makensis -DAPP_NAME=<name> -DSRC=<folder with bin/ and share/>
-;            -DOUT=<installer.exe> -DLABEL=<what was built> command-line-tools.nsi
+;            -DOUT=<installer.exe> -DLABEL=<what was built>
+;            [-DLICENSE=<text of the license page>] command-line-tools.nsi
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -31,6 +32,10 @@ InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 !define MUI_WELCOMEPAGE_TEXT "This installs the OpenMS command line tools ${APP_NAME} runs (${LABEL}) for your user account.$\r$\n$\r$\nTheir folder is added to your PATH, so a new command prompt can run them by name, for example FLASHDeconv -help."
 !define MUI_FINISHPAGE_TEXT "The tools are in $INSTDIR\bin. Open a new command prompt (or the ${PRODUCT} entry in the Start menu) to use them."
 !insertmacro MUI_PAGE_WELCOME
+!ifdef LICENSE
+  !define MUI_LICENSEPAGE_TEXT_TOP "The license of OpenMS and where to find the licenses of what it includes."
+  !insertmacro MUI_PAGE_LICENSE "${LICENSE}"
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
