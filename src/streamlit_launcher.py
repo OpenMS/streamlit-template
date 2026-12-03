@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import re
 import sys
 import time
 from pathlib import Path
@@ -91,21 +90,17 @@ def preload(modules=None, log=None) -> list:
     return loaded
 
 
-# ``name-<hash>.ext``: the eight-character content hash Vite puts in a name. A
-# hash has a digit, or a capital letter past its first character, which keeps
-# words such as ``-settings.js`` or ``-Settings.js`` out.
-HASHED_NAME = re.compile(r"-([A-Za-z0-9_-]{8})\.[A-Za-z0-9]+$")
+# Folder of a component build that holds only files named by a hash of their
+# content (openms-insight writes its scripts, styles and fonts there). The path
+# alone decides, so a file whose name merely looks hashed is never kept.
+HASHED_FOLDER = "hashed"
 IMMUTABLE = "public, max-age=31536000, immutable"
 
 
 def is_hashed_file(path: str) -> bool:
-    """Whether a component file's name carries a hash of its content."""
-    name = path.rsplit("/", 1)[-1]
-    match = HASHED_NAME.search(name)
-    if not match or name.endswith(".html"):
-        return False
-    digest = match.group(1)
-    return any(c.isdigit() for c in digest) or any(c.isupper() for c in digest[1:])
+    """Whether a component file sits in a ``hashed/`` folder of its build."""
+    parts = path.replace("\\", "/").split("/")
+    return HASHED_FOLDER in parts[:-1] and not parts[-1].endswith(".html")
 
 
 def cache_hashed_component_files() -> list:

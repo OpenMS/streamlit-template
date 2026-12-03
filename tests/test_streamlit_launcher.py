@@ -111,34 +111,45 @@ def test_containers_start_streamlit_through_the_launcher():
         assert "exec streamlit run" not in text, path
 
 
-def test_hashed_component_files_are_kept_for_a_year():
-    from streamlit.web.server.component_request_handler import ComponentRequestHandler
+def test_hashed_component_files_are_kept_for_a_year(monkeypatch):
+    from streamlit.web.server import component_request_handler
 
-    original = ComponentRequestHandler.set_extra_headers
+    # Put every handler back after the test, whichever ones the launcher wraps.
+    for cls in vars(component_request_handler).values():
+        if isinstance(cls, type) and "set_extra_headers" in vars(cls):
+            monkeypatch.setattr(cls, "set_extra_headers", cls.set_extra_headers)
     try:
-        assert ComponentRequestHandler in streamlit_launcher.cache_hashed_component_files()
-        # A second call does not wrap the handler twice.
-        streamlit_launcher.cache_hashed_component_files()
+        from streamlit.web.server import bidi_component_request_handler as bidi
+    except ImportError:
+        bidi = None
+    if bidi is not None:
+        for cls in vars(bidi).values():
+            if isinstance(cls, type) and "set_extra_headers" in vars(cls):
+                monkeypatch.setattr(cls, "set_extra_headers", cls.set_extra_headers)
 
-        class Fake:
-            def __init__(self):
-                self.headers = {}
+    handler = component_request_handler.ComponentRequestHandler
+    assert handler in streamlit_launcher.cache_hashed_component_files()
+    # A second call does not wrap the handler twice.
+    streamlit_launcher.cache_hashed_component_files()
 
-            def set_header(self, name, value):
-                self.headers[name] = value
+    class Fake:
+        def __init__(self):
+            self.headers = {}
 
-        def headers(path):
-            fake = Fake()
-            ComponentRequestHandler.set_extra_headers(fake, path)
-            return fake.headers.get("Cache-Control")
+        def set_header(self, name, value):
+            self.headers[name] = value
 
-        assert headers("assets/index-6VIVes81.js") == streamlit_launcher.IMMUTABLE
-        assert headers("assets/materialdesignicons-webfont-Dp5v-WZN.woff2") == streamlit_launcher.IMMUTABLE
-        # Files that can change behind their name keep Streamlit's headers.
-        assert headers("index.html") == "no-cache"
-        assert headers("") == "no-cache"
-        assert headers("assets/index.js") == "public"
-        assert headers("assets/settings-panel.js") == "public"
-        assert headers("assets/my-Settings.js") == "public"
-    finally:
-        ComponentRequestHandler.set_extra_headers = original
+    def headers(path):
+        fake = Fake()
+        handler.set_extra_headers(fake, path)
+        return fake.headers.get("Cache-Control")
+
+    assert headers("hashed/index-6VIVes81.js") == streamlit_launcher.IMMUTABLE
+    assert headers("dist/hashed/materialdesignicons-webfont-Dp5v-WZN.woff2") == streamlit_launcher.IMMUTABLE
+    # Only the hashed/ folder counts, never a name that looks hashed.
+    assert headers("assets/index-6VIVes81.js") == "public"
+    assert headers("assets/my-ColorBar.js") == "public"
+    assert headers("hashed/index.html") == "no-cache"
+    assert headers("index.html") == "no-cache"
+    assert headers("") == "no-cache"
+    assert headers("assets/index.js") == "public"
