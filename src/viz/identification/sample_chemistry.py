@@ -155,9 +155,11 @@ def columns(frame: pd.DataFrame) -> list[dict]:
             continue
         definition = {"title": name, "field": name, "sorter": "string" if name in ("File", "Notes") else "number"}
         if name in help_:
-            definition["headerTooltip"] = help_[name]
+            definition |= {"headerTooltip": help_[name], "formatter": "fixed", "formatterParams": {"precision": 1}}
+        if name == "File":
+            definition["widthGrow"] = 3
         if name == "Notes":
-            definition |= {"formatter": "textarea", "widthGrow": 6}
+            definition |= {"formatter": "textarea", "widthGrow": 5}
         out.append(definition)
     return out
 
