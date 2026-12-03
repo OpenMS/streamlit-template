@@ -30,11 +30,12 @@ Component files kept by the browser. Every custom component, each Insight
 plot and table among them, is an iframe of its own that loads its scripts and
 stylesheet. Streamlit serves those files with ``Cache-Control: public`` and no
 lifetime, so the browser asks the server again for every file in every frame,
-each time a view is opened. A file whose name carries a hash of its content
-(``index-6VIVes81.js``, as Vite and most bundlers write them) cannot change
-behind its name, so the launcher lets browsers keep those for a year
-(``cache_hashed_component_files``). The page of a component and files without
-a hash keep Streamlit's headers.
+each time a view is opened. openms-insight's build puts every script,
+stylesheet and font in a ``hashed/`` folder under a name that carries a hash of
+its content (``hashed/index-6VIVes81.js``), so such a file cannot change behind
+its name, and the launcher lets browsers keep those for a year
+(``cache_hashed_component_files``). The page of a component, and every file of
+other components, keep Streamlit's headers.
 """
 
 from __future__ import annotations
@@ -90,17 +91,29 @@ def preload(modules=None, log=None) -> list:
     return loaded
 
 
-# Folder of a component build that holds only files named by a hash of their
-# content (openms-insight writes its scripts, styles and fonts there). The path
-# alone decides, so a file whose name merely looks hashed is never kept.
+# Components whose builds guarantee that every file in a hashed/ folder is
+# named by a hash of its content. Streamlit names a component by the module
+# that declares it, and that name is the first part of a file's path. Only
+# openms-insight's build makes that promise (its vite.config.ts), so another
+# component's hashed/ folder keeps Streamlit's headers.
+HASHED_COMPONENTS = ("openms_insight.",)
+# Folder of such a build that holds only files named by a hash of their
+# content. The path alone decides, so a file whose name merely looks hashed is
+# never kept.
 HASHED_FOLDER = "hashed"
 IMMUTABLE = "public, max-age=31536000, immutable"
 
 
 def is_hashed_file(path: str) -> bool:
-    """Whether a component file sits in a ``hashed/`` folder of its build."""
+    """Whether a file sits in a ``hashed/`` folder of a component that promises it.
+
+    ``path`` is the component handler's: the component's name, then the path
+    of the file in its build.
+    """
     parts = path.replace("\\", "/").split("/")
-    return HASHED_FOLDER in parts[:-1] and not parts[-1].endswith(".html")
+    if len(parts) < 3 or not parts[0].startswith(HASHED_COMPONENTS):
+        return False
+    return HASHED_FOLDER in parts[1:-1] and not parts[-1].endswith(".html")
 
 
 def cache_hashed_component_files() -> list:

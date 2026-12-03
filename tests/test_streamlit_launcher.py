@@ -144,12 +144,15 @@ def test_hashed_component_files_are_kept_for_a_year(monkeypatch):
         handler.set_extra_headers(fake, path)
         return fake.headers.get("Cache-Control")
 
-    assert headers("hashed/index-6VIVes81.js") == streamlit_launcher.IMMUTABLE
-    assert headers("dist/hashed/materialdesignicons-webfont-Dp5v-WZN.woff2") == streamlit_launcher.IMMUTABLE
+    insight = "openms_insight.rendering.bridge.streamlit_vue_component"
+    assert headers(f"{insight}/hashed/index-6VIVes81.js") == streamlit_launcher.IMMUTABLE
+    assert headers(f"{insight}/hashed/materialdesignicons-webfont-Dp5v-WZN.woff2") == streamlit_launcher.IMMUTABLE
     # Only the hashed/ folder counts, never a name that looks hashed.
-    assert headers("assets/index-6VIVes81.js") == "public"
-    assert headers("assets/my-ColorBar.js") == "public"
-    assert headers("hashed/index.html") == "no-cache"
-    assert headers("index.html") == "no-cache"
+    assert headers(f"{insight}/assets/index-6VIVes81.js") == "public"
+    assert headers(f"{insight}/hashed/index.html") == "no-cache"
+    assert headers(f"{insight}/index.html") == "no-cache"
+    # Other components promise nothing about their hashed/ folders.
+    assert headers("my_app.components.plot/hashed/index-6VIVes81.js") == "public"
+    assert headers("my_app.components.plot/assets/my-ColorBar.js") == "public"
+    assert headers("hashed/index-6VIVes81.js") == "public"
     assert headers("") == "no-cache"
-    assert headers("assets/index.js") == "public"
