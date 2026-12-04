@@ -568,8 +568,11 @@ jobs:
   publish-web-image:
     needs: release
     if: github.event_name == 'release' && !cancelled() && needs.release.result == 'success'
+    # Every permission a job of build-and-test.yml asks for has to be granted
+    # here, or GitHub refuses to start the whole run (startup_failure).
     permissions:
       contents: read
       packages: write
+      pull-requests: read
     uses: ./.github/workflows/build-and-test.yml
     secrets: inherit
