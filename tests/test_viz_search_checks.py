@@ -36,6 +36,9 @@ def test_nothing_off_gives_no_rows():
 def test_file_without_results():
     out = sc.checks(_psms(), _passing(), searched=["a", "b"])
     assert _checks(out) == [("b", "No results")]
+    # the file table lists every searched file, with or without results
+    files = pd.DataFrame({"file": ["a", "b"], "ms2_spectra": [5000, 4000]})
+    assert _checks(sc.checks(_psms(), _passing(), files=files, searched=["a", "b"])) == [("b", "No results")]
 
 
 def test_database_decoys():

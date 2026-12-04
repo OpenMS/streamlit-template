@@ -71,13 +71,12 @@ def checks(psms=None, passing=None, files=None, searched=None, target_proteins: 
     def add(file, check, finding):
         rows.append({"File": file, "Check": check, "Finding": finding})
 
+    # Only the PSM tables say a file has results: ``files`` lists every searched file
     seen = set()
-    for frame in (psms, passing, files):
+    for frame in (psms, passing):
         if _has(frame, ["file"]):
             seen |= set(frame["file"].dropna().astype(str))
     if searched:
-        if not _has(psms, ["file"]) and not _has(passing, ["file"]):
-            seen = set()
         for name in searched:
             if str(name) not in seen:
                 add(str(name), "No results",
@@ -144,9 +143,10 @@ def checks(psms=None, passing=None, files=None, searched=None, target_proteins: 
 def columns() -> list[dict]:
     """Column definitions: the finding is a sentence, wrapped in a wide column."""
     return [
-        {"title": "File", "field": "File", "sorter": "string", "widthGrow": 2},
-        {"title": "Check", "field": "Check", "sorter": "string", "widthGrow": 1},
-        {"title": "Finding", "field": "Finding", "sorter": "string", "formatter": "textarea", "widthGrow": 6},
+        {"title": "File", "field": "File", "sorter": "string", "hozAlign": "left", "widthGrow": 2},
+        {"title": "Check", "field": "Check", "sorter": "string", "hozAlign": "left", "widthGrow": 2},
+        {"title": "Finding", "field": "Finding", "sorter": "string", "formatter": "textarea",
+         "hozAlign": "left", "widthGrow": 6},
     ]
 
 
