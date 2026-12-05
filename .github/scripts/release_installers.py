@@ -65,6 +65,18 @@ def nightly_failed(runs):
     return None
 
 
+def rebuild_title(tag):
+    """The run name of a desktop build that rebuilds the release `tag`."""
+    return f"Rebuild installers of {tag}"
+
+
+def rebuilt(tag, runs, issue_body):
+    """Whether the release `tag` was already rebuilt once (issue note or run)."""
+    return marker(tag) in (issue_body or "") or any(
+        r.get("event") == "workflow_dispatch" and r.get("display_title") == rebuild_title(tag)
+        for r in runs)
+
+
 def plan(release, runs, issue_body):
     """What to report and whether to start a rebuild.
 
@@ -79,7 +91,7 @@ def plan(release, runs, issue_body):
             where = f"[{tag}]({release['html_url']})"
             if desktop_build_busy(runs):
                 problems.append(f"{where} has no installer for {', '.join(missing)} yet; a desktop build is running.")
-            elif marker(tag) in (issue_body or ""):
+            elif rebuilt(tag, runs, issue_body):
                 problems.append(f"{where} has no installer for {', '.join(missing)}, and its rebuild did not attach them. See the desktop build runs.")
                 failing = True
             else:
@@ -102,13 +114,17 @@ def gh(*args, data=None):
 
 def main(repo, branch):
     releases = gh(f"repos/{repo}/releases?per_page=30")
-    runs = gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=50")["workflow_runs"]
-    runs = [r for r in runs if r["event"] != "pull_request"]
+    # Releases, rebuilds and manual runs; pull request runs could push them
+    # off the page, so they are asked for by event.
+    runs = []
+    for event in ("schedule", "release", "workflow_dispatch"):
+        runs += gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?event={event}&per_page=30")["workflow_runs"]
+    runs.sort(key=lambda r: r["created_at"], reverse=True)
     issues = gh(f"repos/{repo}/issues?state=open&per_page=100")
     issue = next((i for i in issues if i["title"] == ISSUE_TITLE and "pull_request" not in i), None)
 
     release = newest_release(releases)
-    problems, rebuild, failing = plan(release, runs, issue["body"] if issue else "")
+    problems, rebuild, failing = plan(release, runs, (issue["body"] or "") if issue else "")
 
     if rebuild:
         gh("-X", "POST", f"repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", "--input", "-",
@@ -123,7 +139,7 @@ def main(repo, branch):
     print(text)
 
     if problems:
-        notes = (issue["body"] if issue else "").split("\n")
+        notes = ((issue["body"] or "") if issue else "").split("\n")
         kept = [n for n in notes if n.startswith("<!-- rebuilt: ")]
         if rebuild:
             kept.append(marker(rebuild))

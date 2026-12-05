@@ -76,3 +76,17 @@ def test_desktop_build_attaches_a_rebuilt_release():
         for step in job.get("steps", []):
             if str(step.get("uses", "")).startswith("actions/checkout"):
                 assert "inputs.release_tag" in step["with"]["ref"], name
+
+
+def test_a_rebuild_run_counts_as_rebuilt_once():
+    release = {"tag_name": "v2.6.0", "html_url": "u", "assets": []}
+    run = {"event": "workflow_dispatch", "status": "completed", "conclusion": "failure",
+           "display_title": ri.rebuild_title("v2.6.0"), "html_url": "r"}
+    problems, rebuild, failing = ri.plan(release, [run], None)
+    assert rebuild is None and failing and problems
+
+
+def test_rebuild_runs_carry_their_tag_in_the_name():
+    text = (ROOT / ".github" / "workflows" / "build-desktop-app.yaml").read_text()
+    assert "format('Rebuild installers of {0}', inputs.release_tag)" in text
+    assert 'select(.event == "schedule")][0].head_sha' in text

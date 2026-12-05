@@ -1,4 +1,5 @@
 name: Build desktop app
+run-name: ${{ inputs.release_tag && format('Rebuild installers of {0}', inputs.release_tag) || github.event.pull_request.title || github.event.release.name || github.workflow }}
 # One run builds the Electron app for Windows, macOS (Apple Silicon) and Linux,
 # and a release gets all installers attached.
 #
@@ -101,7 +102,7 @@ jobs:
             schedule)
               head=$GITHUB_SHA
               last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-desktop-app.yaml/runs?status=success&per_page=20" \
-                       --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // ""')
+                       --jq '[.workflow_runs[] | select(.event == "schedule")][0].head_sha // ""')
               [ "$head" != "$last" ] && run=true || echo "main unchanged since the last successful build"
               ;;
             pull_request)
