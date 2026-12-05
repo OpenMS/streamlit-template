@@ -18,7 +18,7 @@ captcha==0.7.1
     # via src (pyproject.toml)
 certifi==2026.11.20
     # via requests
-charset-normalizer==3.4.3
+charset-normalizer==3.5.3
     # via requests
 click==8.1.8
     # via streamlit
