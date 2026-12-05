@@ -1,0 +1,50 @@
+# Check every day that the desktop installers exist.
+#
+# Runs in the template and in every app made from it. The newest published
+# release must carry an installer for Windows, macOS and Linux, and the newest
+# nightly run of build-desktop-app.yaml must not have failed. A release that
+# lacks installers is built again once (build-desktop-app.yaml dispatched with
+# its tag, which attaches them); whatever is still wrong is listed in one issue,
+# "Desktop installers missing", which is closed once all is well, and fails
+# this check. The logic is .github/scripts/release_installers.py.
+#
+# An app without desktop installers (`deploy.desktop: []` in app.yaml) skips it.
+name: Release installers
+
+on:
+  schedule:
+    - cron: "23 7 * * *"   # daily, 07:23 UTC, after the nightly desktop build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-installers
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: |
+            app.yaml
+            .github/scripts/release_installers.py
+          sparse-checkout-cone-mode: false
+      - name: Check the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ -f app.yaml ] && [ "$(yq -o=json -I=0 '.deploy.desktop' app.yaml)" = "[]" ]; then
+            echo "deploy.desktop is empty in app.yaml: no desktop installers to check" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 .github/scripts/release_installers.py "$GITHUB_REPOSITORY" "$DEFAULT_BRANCH"

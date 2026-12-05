@@ -1,10 +1,14 @@
 name: Build desktop app
+run-name: ${{ inputs.release_tag && format('Rebuild installers of {0}', inputs.release_tag) || github.event.pull_request.title || github.event.release.name || github.workflow }}
 # One run builds the Electron app for Windows, macOS (Apple Silicon) and Linux,
 # and a release gets all installers attached.
 #
 # The macOS job takes 35-45 minutes on a runner pool shared by every OpenMS
 # repository, so the full build runs only where it can find something new:
-#   release, manual run   always
+#   release, manual run   always (a manual run with `release_tag` builds that
+#                         release's tag and attaches its installers, as a
+#                         release does; release-installers.yml starts one daily
+#                         for a release whose installers are missing)
 #   nightly               when the default branch moved since the last successful build
 #   pull request          when it changes packaging (electron/, this workflow,
 #                         openms.yml, requirements, settings.json, app.py) or
@@ -30,6 +34,10 @@ on:
         description: 'OpenMS for this run: a release ("3.5.0") or "[owner/repo@]ref" to build. Empty uses the default below.'
         type: string
         default: ""
+      release_tag:
+        description: 'Build this release again from its tag and attach the installers to it, e.g. v2.6.0. Empty builds the branch.'
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -39,7 +47,7 @@ permissions:
 # Adding some other label to a PR gets a group of its own, so it never cancels
 # a build that is running.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'desktop-build' && '-label' || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.release_tag && format('-{0}', inputs.release_tag) || '' }}${{ github.event.action == 'labeled' && github.event.label.name != 'desktop-build' && '-label' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -70,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
           sparse-checkout: app.yaml
           sparse-checkout-cone-mode: false
       - id: decide
@@ -80,15 +89,20 @@ jobs:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           ACTION: ${{ github.event.action }}
           ADDED: ${{ github.event.label.name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          if [ -n "$RELEASE_TAG" ] && ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .tag_name >/dev/null; then
+            echo "::error::no release with the tag $RELEASE_TAG"
+            exit 1
+          fi
           run=false
           case "$EVENT" in
             release|workflow_dispatch) run=true ;;
             schedule)
               head=$GITHUB_SHA
               last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-desktop-app.yaml/runs?status=success&per_page=20" \
-                       --jq '[.workflow_runs[] | select(.event != "pull_request")][0].head_sha // ""')
+                       --jq '[.workflow_runs[] | select(.event == "schedule")][0].head_sha // ""')
               [ "$head" != "$last" ] && run=true || echo "main unchanged since the last successful build"
               ;;
             pull_request)
@@ -180,6 +194,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
+        ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
         persist-credentials: false
 
     - name: Take the app's values from app.yaml
@@ -192,7 +207,7 @@ jobs:
 
     - name: Set version and offline deployment in settings.json
       env:
-        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
       run: |
         # Only release builds carry a tag; other builds keep settings.json's
         # version. The tag's version without its prefix (`OpenDDA-1.3.0` is
@@ -267,7 +282,7 @@ jobs:
       with:
         node-version: '22'
         # Release installers are built from a clean npm install, without a restored cache.
-        cache: ${{ github.event_name != 'release' && 'npm' || '' }}
+        cache: ${{ github.event_name != 'release' && !inputs.release_tag && 'npm' || '' }}
         cache-dependency-path: electron/package-lock.json
 
     - name: Install Electron dependencies
@@ -281,7 +296,7 @@ jobs:
       # notarized dmg on macOS, an AppImage on Linux (electron/scripts/package.sh).
       id: package
       env:
-        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         INSTALLER_VERSION: ${{ needs.scope.outputs.installer_version }}
         SYNOPSIS: ${{ needs.scope.outputs.synopsis }}
         MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -389,6 +404,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
       with:
+        ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
         persist-credentials: false
 
     - name: Download the OpenMS build (Windows)
@@ -537,7 +553,7 @@ jobs:
     # The app's installers do not wait for the command line tools: a release
     # gets those only when they were packaged and, built from a branch, passed
     # their test.
-    if: github.event_name == 'release' && !cancelled() && needs.build.result == 'success'
+    if: (github.event_name == 'release' || inputs.release_tag) && !cancelled() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -559,7 +575,7 @@ jobs:
     - name: Upload installers as release assets
       env:
         GH_TOKEN: ${{ github.token }}
-        RELEASE_TAG: ${{ github.event.release.tag_name }}
+        RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
       run: gh release upload "$RELEASE_TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
 
   # The release's container images, built after its installers are attached
