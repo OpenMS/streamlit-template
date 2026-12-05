@@ -69,3 +69,9 @@ def test_wider_than_fifty_is_doubled():
 def test_non_finite_errors_are_ignored():
     errors = _normal(500, 0.2, 2.5) + [float("nan"), None]
     assert window_findings(errors, 10, 10) == []
+
+
+def test_needed_window_keeps_a_heavy_tail():
+    # 99 % within ±2 ppm, but 1 % of correct matches out to 12 ppm
+    errors = _normal(990, 0, 0.7) + [12.0 if i % 2 else -12.0 for i in range(10)]
+    assert needed_window(errors) >= 12

@@ -29,9 +29,11 @@ EDGE_ZONE = 0.1
 EDGE_SHARE = 0.02
 # The window is wider than needed when the errors need less than this share of it.
 TOO_WIDE_RATIO = 0.5
-# A window wide enough for the errors: their median plus this many robust
-# standard deviations (1.4826 x the median absolute deviation) on each side.
-NEEDED_SPREAD = 4.0
+# A window wide enough for the errors: this share of them lie inside it ...
+NEEDED_SHARE = 0.995
+# ... with this much room to spare. Taken from the errors rather than their
+# spread, so a heavy tail of correct matches is not cut off.
+NEEDED_MARGIN = 1.1
 # The wider window offered while an offset or a pile-up is suspected (ppm).
 WIDE_PROBE_PPM = 50.0
 # Fewer matches than this give no reliable median or edge share.
@@ -61,9 +63,9 @@ def needed_window(errors_ppm) -> float | None:
     errors = [float(e) for e in errors_ppm if e is not None and math.isfinite(float(e))]
     if len(errors) < MIN_MATCHES:
         return None
-    mid = _median(errors)
-    spread = 1.4826 * _median([abs(e - mid) for e in errors])
-    return float(math.ceil(abs(mid) + NEEDED_SPREAD * spread))
+    size = sorted(abs(e) for e in errors)
+    inside = size[min(len(size) - 1, math.ceil(NEEDED_SHARE * len(size)) - 1)]
+    return float(math.ceil(NEEDED_MARGIN * inside))
 
 
 def window_findings(errors_ppm, lower: float, upper: float, calibrated: bool = False) -> list[dict]:
