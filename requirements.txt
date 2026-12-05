@@ -83,7 +83,7 @@ psutil==7.0.0
     # via src (pyproject.toml)
 pyarrow==26.0.1
     # via streamlit
-pydeck==0.9.1
+pydeck==0.9.3
     # via streamlit
 pyopenms==3.6.0
     # via src (pyproject.toml)
