@@ -65,7 +65,7 @@ packaging==26.4
     #   matplotlib
     #   plotly
     #   streamlit
-pandas==2.2.3
+pandas==3.1.2
     # via
     #   pyopenms
     #   pyopenms-viz
