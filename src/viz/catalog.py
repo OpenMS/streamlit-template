@@ -69,7 +69,7 @@ _ENTRIES = [
     ('structure_view', 'identification', 'Structure view', 'settings',
      "The predicted 3D structure of the picked proteoform's protein, its residues coloured by the fragments that cover them. Picking a residue or fragment is shared with the sequence view."),
     ('fragment_errors', 'identification', 'Fragment mass errors', 'settings',
-     "The error of each matched fragment of the picked identification over its mass, coloured by ion type, with the tolerance as lines; a click can pick the residue next to the fragment's bond."),
+     "The error of each matched fragment of the picked identification over its mass, coloured by ion type, with the tolerance as lines; a click can pick the residue next to the fragment's bond. Over a whole run, it says whether the fragment tolerance searched fits the errors (off-centre, filling it or wider than needed)."),
     ('score_distribution', 'identification', 'Identification scores', 'settings',
      'The score distribution of the identified proteoforms, targets and, when the search kept them, decoys.'),
     ('proteoform_heatmap', 'identification', 'Proteoform map', 'settings',
