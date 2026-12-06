@@ -67,3 +67,15 @@ def test_bad_values_and_tolerance_are_ignored():
     assert tolerance_findings({"a": errors}, 20)[0]["check"] == "Wider than needed"
     assert tolerance_findings({"a": errors}, 0) == []
     assert tolerance_findings({}, 20) == []
+
+
+def test_narrower_only_when_rounding_keeps_it_below_the_tolerance():
+    tiny = [-0.01, 0.01] * 50
+    assert tolerance_findings({"a.mzML": tiny}, 0.5) == []
+    assert tolerance_findings({"a.mzML": [0.0] * 100}, 20.0) == []
+
+
+def test_files_with_too_few_errors_still_count():
+    ok = _errors(mid=8.0, sd=1.0)
+    findings = tolerance_findings({"a.mzML": ok, "b.mzML": ok, "c.mzML": ok[:99]}, 20.0)
+    assert "2 of 3 files" in findings[0]["finding"]

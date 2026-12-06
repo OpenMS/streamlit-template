@@ -135,7 +135,7 @@ def tolerance_findings(errors_by_file: dict, tolerance: float, calibrated: bool 
     spreads = {name: s for name, s in ((n, error_spread(e)) for n, e in errors_by_file.items()) if s}
     if not spreads:
         return []
-    total = len(spreads)
+    total = len(errors_by_file)
     wider = 2 * tolerance
     again = {"tolerance": wider, "label": f"Search again with ±{wider:g} ppm fragments"}
     off = [n for n, s in spreads.items()
@@ -166,8 +166,8 @@ def tolerance_findings(errors_by_file: dict, tolerance: float, calibrated: bool 
         })
     if not off and not full and not calibrated:
         needed = max(s["needed"] for s in spreads.values())
-        if needed < TOO_WIDE_RATIO * tolerance:
-            narrower = float(math.ceil(needed))
+        narrower = float(math.ceil(needed))
+        if needed < TOO_WIDE_RATIO * tolerance and 0 < narrower < tolerance:
             findings.append({
                 "check": "Wider than needed",
                 "finding": (
