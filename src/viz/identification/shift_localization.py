@@ -29,9 +29,9 @@ COMPONENT = "SeriesPlot"
 
 # Step: (label, numerator column, denominator column)
 STEPS = (
-    ("Identified (% of MS2)", "identified", "ms2"),
-    ("Carry a mass shift (% of identified)", "shifted", "identified"),
-    ("Shift held by a fragment ion (% of identified)", "held", "identified"),
+    ("Identified (of MS2)", "identified", "ms2"),
+    ("Mass shift (of identified)", "shifted", "identified"),
+    ("Held by a fragment (of identified)", "held", "identified"),
 )
 COUNT_COLUMNS = ("ms2", "identified", "shifted", "held")
 TABLE_SCHEMA = {
@@ -79,7 +79,7 @@ def settings(table: pl.DataFrame, colors: dict | None = None, **overrides) -> di
         data=table.lazy(), x_column="step", y_column="percent", series_column="group",
         series_names={g: g for g in groups}, series_colors=colors,
         mode="box" if several else "bars", orientation="h", hover_column="hover",
-        title=title, x_label="", y_label="% of MS2 / of identified MS2 (1 % FDR)",
+        title=title, x_label=" ", y_label="% of MS2 spectra or of identified ones (1 % FDR)",
         y_range_mode="nonnegative", show_legend=len(groups) > 1, bar_height=36 * max(len(groups), 1),
         svg_filename="shift_localization",
     ) | overrides
