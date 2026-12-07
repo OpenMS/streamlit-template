@@ -34,6 +34,8 @@ _ENTRIES = [
      'Every precursor an intelligent acquisition chose, with its mass, charge, quality score, the scans commanded for it and, once identified, its proteoform. A click picks the precursor.'),
     ('commanded_scans', 'ms_data', 'Commanded scans', 'settings',
      'The MS2 and MS3 scans commanded for the picked precursor, with their status, purpose, isolation, energy, exploration variant and what was found in them.'),
+    ('acquisition_over_rt', 'ms_data', 'Acquisition over retention time', 'tic_settings',
+     'Per file, the mean total ion current of the MS1 spectra and the number of MS2 spectra in each stretch of the gradient, one line per file.'),
     ('mass_table', 'features', 'Mass table', 'settings',
      'The deconvolved masses of the selected spectrum with their intensity, charge and isotope range, isotope cosine, S/N and quality score. A click picks the mass.'),
     ('deconvolved_spectrum', 'features', 'Deconvolved spectrum', 'settings',
