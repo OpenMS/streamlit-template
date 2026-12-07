@@ -209,3 +209,57 @@ def test_paths_relative_to_the_app_become_variables(tmp_path):
     assert "Trypsin/P" in lines and "../" not in lines
     local = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app, with_paths=True))
     assert str(run / "b.fasta") in local
+
+
+def test_a_relative_workspace_keeps_the_parameters_file_in_it(tmp_path):
+    """The parameters file of a Python step is named by $WORKSPACE, also when the
+    app passed the workspace relative to its folder."""
+    app = tmp_path / "app"
+    app.mkdir()
+    (tmp_path / "workspaces-app" / "ws").mkdir(parents=True)
+    progress = {"steps": [{"tool": "tool.py", "provenance": {
+        "kind": "python", "program": "tool.py",
+        "commands": [["python3", "src/python-tools/tool.py", PARAMS_FILE]],
+        "params_file": {"in": ["../workspaces-app/ws/wf/a.mzML"]},
+    }}]}
+    lines = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app))
+    assert 'cat > "$WORKSPACE"/.commands/step1-params.json <<JSON' in lines
+    assert '"${WORKSPACE}/wf/a.mzML"' in lines
+    assert "../" not in lines
+
+
+def test_inputs_of_the_same_name_in_different_folders_stay_apart(tmp_path):
+    progress = {"steps": [{"tool": "FakeCopy", "provenance": {
+        "kind": "topp", "program": "FakeCopy",
+        "commands": [["FakeCopy", "-in", "/data/A/s.mzML", "-out", str(tmp_path / "ws" / "a.mzML")],
+                     ["FakeCopy", "-in", "/data/B/s.mzML", "-out", str(tmp_path / "ws" / "b.mzML")]],
+    }}]}
+    lines = "\n".join(script_lines(progress, tmp_path / "ws", tmp_path / "app"))
+    assert '"$DATA"/A/s.mzML' in lines and '"$DATA"/B/s.mzML' in lines
+
+
+def test_the_script_goes_on_where_the_run_did_and_renames_converted_files(tmp_path):
+    """A command that failed in the app's run (allow_failed, or a conversion tried
+    again another way) does not stop the script, and a converted file is moved
+    from its temporary name as the app moved it."""
+    ws = tmp_path / "ws"
+    part = str(ws / "wf" / "converted-mzML" / ".a-x" / "a.part.mzML")
+    done = str(ws / "wf" / "converted-mzML" / "a.mzML")
+    progress = {
+        "steps": [{"tool": "FileConverter", "files": [{"status": "failed"}, {"status": "done"}],
+                   "provenance": {
+                       "kind": "topp", "program": "FileConverter",
+                       "commands": [["FileConverter", "-in", "/data/b.raw", "-out", part + "x"],
+                                    ["FileConverter", "-in", "/data/a.raw", "-out", part]],
+                       "io": [{"inputs": ["/data/b.raw"], "outputs": [part + "x"]},
+                              {"inputs": ["/data/a.raw"], "outputs": [part]}]}}],
+        "aliases": {done: {"source": part, "note": ""},
+                    str(ws / "c.mzML"): {"source": "/data/c.mzML", "note": "converted to mzML in an earlier run"}},
+    }
+    lines = script_lines(progress, ws, tmp_path / "app")
+    text = "\n".join(lines)
+    assert "failed here in the app" in text and "going on" in text
+    assert text.count("|| echo") == 1
+    assert ('mv -f "$WORKSPACE"/wf/converted-mzML/.a-x/a.part.mzML "$WORKSPACE"/wf/converted-mzML/a.mzML'
+            in text)
+    assert "c.mzML" not in text
