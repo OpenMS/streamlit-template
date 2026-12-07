@@ -219,8 +219,9 @@ def _went_on(steps: List[dict], number: int, index: int) -> bool:
     step of the same tool tried its input again (a conversion with another
     reader). A failed command the run stopped at stops the script too."""
     step = steps[number]
-    if step.get("allow_failed"):
-        return True
+    files = step.get("files") or []
+    if step.get("allow_failed") and any(isinstance(f, dict) and f.get("status") == "done" for f in files):
+        return True  # (with every file failed, run_topp() failed and the run stopped)
     io = (step.get("provenance") or {}).get("io") or []
     inputs = set((io[index] if index < len(io) and isinstance(io[index], dict) else {}).get("inputs") or [])
     if not inputs:

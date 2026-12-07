@@ -271,23 +271,47 @@ def test_the_script_goes_on_where_the_run_did_and_renames_converted_files(tmp_pa
     assert "c.mzML" not in text
 
 
-def _failing_step(allow_failed=False):
-    step = {"tool": "PeakPickerHiRes", "files": [{"status": "failed"}],
+def _picker_step(statuses, allow_failed=False):
+    names = "ab"[:len(statuses)]
+    step = {"tool": "PeakPickerHiRes", "files": [{"status": st} for st in statuses],
             "provenance": {"kind": "topp", "program": "PeakPickerHiRes",
-                           "commands": [["PeakPickerHiRes", "-in", "/data/a.mzML", "-out", "/data/out/a.mzML"]],
-                           "io": [{"inputs": ["/data/a.mzML"], "outputs": ["/data/out/a.mzML"]}]}}
+                           "commands": [["PeakPickerHiRes", "-in", f"/data/{n}.mzML", "-out", f"/data/out/{n}.mzML"]
+                                        for n in names],
+                           "io": [{"inputs": [f"/data/{n}.mzML"], "outputs": [f"/data/out/{n}.mzML"]}
+                                  for n in names]}}
     if allow_failed:
         step["allow_failed"] = True
     return step
 
 
-def test_a_command_the_run_stopped_at_stops_the_script(tmp_path):
-    """Only a failure the run went on after is let through: a required command
-    that failed (the run stopped there) fails the script too."""
-    text = "\n".join(script_lines({"steps": [_failing_step()]}, tmp_path / "ws", tmp_path / "app"))
-    assert "|| echo" not in text
-    text = "\n".join(script_lines({"steps": [_failing_step(allow_failed=True)]}, tmp_path / "ws", tmp_path / "app"))
-    assert text.count("|| echo") == 1
+@pytest.mark.parametrize("statuses, allow_failed, goes_on", [
+    (["failed"], False, False),               # a required command: the run stopped
+    (["failed", "done"], True, True),         # left out, the run went on
+    (["failed", "failed"], True, False),      # every file failed: run_topp() failed
+])
+def test_a_command_the_run_stopped_at_stops_the_script(tmp_path, statuses, allow_failed, goes_on):
+    """Only a failure the run went on after is let through; the script ends as
+    the run did when the same commands fail again."""
+    progress = {"steps": [_picker_step(statuses, allow_failed)]}
+    text = "\n".join(script_lines(progress, tmp_path / "ws", tmp_path / "app"))
+    assert ("|| echo" in text) == goes_on
+    if shutil.which("bash") is None:
+        return
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    tool = bin_dir / "PeakPickerHiRes"
+    # fails on a.mzML, as in the run; succeeds on the others
+    tool.write_text('#!/bin/sh\ncase "$2" in */a.mzML) exit 1;; esac\n'
+                    'case "$2" in */b.mzML) [ "$(cat "$0.fail_b" 2>/dev/null)" = 1 ] && exit 1;; esac\nexit 0\n')
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    if statuses.count("failed") == 2:
+        Path(str(tool) + ".fail_b").write_text("1")
+    (tmp_path / "data").mkdir()
+    script = tmp_path / "commands.sh"
+    script.write_text(text + "\n")
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", DATA=str(tmp_path / "data"))
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+    assert (result.returncode == 0) == goes_on, result.stderr
 
 
 def test_inputs_on_several_drives_keep_their_whole_paths():
