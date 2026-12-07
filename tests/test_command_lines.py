@@ -252,7 +252,13 @@ def test_the_script_goes_on_where_the_run_did_and_renames_converted_files(tmp_pa
                        "commands": [["FileConverter", "-in", "/data/b.raw", "-out", part + "x"],
                                     ["FileConverter", "-in", "/data/a.raw", "-out", part]],
                        "io": [{"inputs": ["/data/b.raw"], "outputs": [part + "x"]},
-                              {"inputs": ["/data/a.raw"], "outputs": [part]}]}}],
+                              {"inputs": ["/data/a.raw"], "outputs": [part]}]}},
+                  # the conversion tried again with the default reader
+                  {"tool": "FileConverter", "files": [{"status": "done"}],
+                   "provenance": {
+                       "kind": "topp", "program": "FileConverter",
+                       "commands": [["FileConverter", "-in", "/data/b.raw", "-out", part + "y"]],
+                       "io": [{"inputs": ["/data/b.raw"], "outputs": [part + "y"]}]}}],
         "aliases": {done: {"source": part, "note": ""},
                     str(ws / "c.mzML"): {"source": "/data/c.mzML", "note": "converted to mzML in an earlier run"}},
     }
@@ -263,3 +269,41 @@ def test_the_script_goes_on_where_the_run_did_and_renames_converted_files(tmp_pa
     assert ('mv -f "$WORKSPACE"/wf/converted-mzML/.a-x/a.part.mzML "$WORKSPACE"/wf/converted-mzML/a.mzML'
             in text)
     assert "c.mzML" not in text
+
+
+def _failing_step(allow_failed=False):
+    step = {"tool": "PeakPickerHiRes", "files": [{"status": "failed"}],
+            "provenance": {"kind": "topp", "program": "PeakPickerHiRes",
+                           "commands": [["PeakPickerHiRes", "-in", "/data/a.mzML", "-out", "/data/out/a.mzML"]],
+                           "io": [{"inputs": ["/data/a.mzML"], "outputs": ["/data/out/a.mzML"]}]}}
+    if allow_failed:
+        step["allow_failed"] = True
+    return step
+
+
+def test_a_command_the_run_stopped_at_stops_the_script(tmp_path):
+    """Only a failure the run went on after is let through: a required command
+    that failed (the run stopped there) fails the script too."""
+    text = "\n".join(script_lines({"steps": [_failing_step()]}, tmp_path / "ws", tmp_path / "app"))
+    assert "|| echo" not in text
+    text = "\n".join(script_lines({"steps": [_failing_step(allow_failed=True)]}, tmp_path / "ws", tmp_path / "app"))
+    assert text.count("|| echo") == 1
+
+
+def test_inputs_on_several_drives_keep_their_whole_paths():
+    """Without a folder holding every input (two Windows drives), each input keeps
+    its whole path below DATA, so files of the same name stay apart, in command
+    lines and in a Python tool's parameters."""
+    from src.workflow.command_lines import _Paths
+    paths = _Paths(Path("/ws"), Path("/app"), False)
+    paths.find_data_root(["C:\\data\\A\\s.mzML", "D:\\data\\B\\s.mzML"])
+    assert paths.data_root is None
+    assert paths.shell("C:\\data\\A\\s.mzML") == '"$DATA"/C/data/A/s.mzML'
+    assert paths.shell("D:\\data\\B\\s.mzML") == '"$DATA"/D/data/B/s.mzML'
+    progress = {"steps": [{"tool": "tool", "files": [{"status": "done"}], "provenance": {
+        "kind": "python", "program": "tool",
+        "commands": [["python", "tool.py", "{params-file}", "C:\\data\\A\\s.mzML"]],
+        "params_file": {"in": ["C:\\data\\A\\s.mzML", "D:\\data\\B\\s.mzML"]}}}]}
+    text = "\n".join(script_lines(progress, Path("/ws"), Path("/app")))
+    assert '"$DATA"/C/data/A/s.mzML' in text
+    assert "${DATA}/C/data/A/s.mzML" in text and "${DATA}/D/data/B/s.mzML" in text

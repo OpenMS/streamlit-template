@@ -20,6 +20,7 @@ after the other. Streamlit-free.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import shlex
 import sys
@@ -83,12 +84,12 @@ class _Paths:
         return path
 
     def find_data_root(self, values: Iterable) -> None:
-        folders = {os.path.dirname(p) for p in (self.outside(v) for v in values) if p}
-        if not folders:
-            return
+        outside = [p for p in (self.outside(v) for v in values) if p]
+        if not outside or len({ntpath.splitdrive(p)[0].upper() for p in outside}) > 1:
+            return  # none, or on several drives: each keeps its whole path (``split``)
         try:
-            self.data_root = os.path.commonpath(sorted(folders))
-        except ValueError:  # folders on several drives: keep them as they are
+            self.data_root = os.path.commonpath(sorted({os.path.dirname(p) for p in outside})) or None
+        except ValueError:
             self.data_root = None
 
     def absolute(self, value) -> Optional[str]:
@@ -119,7 +120,10 @@ class _Paths:
                 return variable, rel
         rel = _within(path, Path(self.data_root)) if self.data_root else None
         if rel is None:
-            return "DATA", Path(path.replace("\\", "/")).name
+            # No folder holds every input (several drives on Windows): the
+            # whole path below DATA, its drive as a folder, so no two collide
+            drive, rest = ntpath.splitdrive(path)
+            rel = "/".join(p for p in [drive.rstrip(":")] + rest.replace("\\", "/").split("/") if p)
         return "DATA", rel
 
     def shell(self, value: str) -> str:
@@ -209,6 +213,27 @@ def _moves(progress: Optional[dict]) -> dict:
             if isinstance(a, dict) and a.get("source") and not a.get("note")}
 
 
+def _went_on(steps: List[dict], number: int, index: int) -> bool:
+    """Whether the app's run went on after command ``index`` of step ``number``
+    failed: its step leaves failed files out (``allow_failed``), or a later
+    step of the same tool tried its input again (a conversion with another
+    reader). A failed command the run stopped at stops the script too."""
+    step = steps[number]
+    if step.get("allow_failed"):
+        return True
+    io = (step.get("provenance") or {}).get("io") or []
+    inputs = set((io[index] if index < len(io) and isinstance(io[index], dict) else {}).get("inputs") or [])
+    if not inputs:
+        return False
+    for later in steps[number + 1:]:
+        if later.get("tool") != step.get("tool"):
+            continue
+        for entry in (later.get("provenance") or {}).get("io") or []:
+            if isinstance(entry, dict) and inputs & set(entry.get("inputs") or []):
+                return True
+    return False
+
+
 def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Path] = None,
                  with_paths: bool = False, title: str = "") -> List[str]:
     """The lines of the script for the steps in ``progress`` (see the module).
@@ -254,7 +279,7 @@ def script_lines(progress: Optional[dict], workspace: Path, app_dir: Optional[Pa
                 words.append(_program(word, kind, i) or paths.shell(word))
             line = " \\\n    ".join(_wrap(words))
             failed = index < len(files) and isinstance(files[index], dict) and files[index].get("status") == "failed"
-            if failed:
+            if failed and _went_on(steps, number - 1, index):
                 # The app's run went on without this file (or tried another
                 # way), so the script does too
                 line += " \\\n    || echo " + shlex.quote(
