@@ -188,3 +188,24 @@ def test_a_run_zip_holds_its_script(workspace):
     with zipfile.ZipFile(runs.zip(run_id)) as zf:
         assert SCRIPT_NAME in zf.namelist()
         assert '# Run "First" of my-workflow' in zf.read(SCRIPT_NAME).decode()
+
+
+def test_paths_relative_to_the_app_become_variables(tmp_path):
+    """The app passes paths relative to its own folder; they are named by the variables too."""
+    app = tmp_path / "app"
+    (app / "example-data").mkdir(parents=True)
+    run = tmp_path / "workspaces-app" / "ws" / "wf" / "results"
+    run.mkdir(parents=True)
+    progress = {"steps": [{"tool": "FakeCopy", "provenance": {
+        "kind": "topp", "program": "FakeCopy",
+        "commands": [["FakeCopy", "-in", "example-data/a.fasta",
+                      "-out", "../workspaces-app/ws/wf/results/b.fasta", "-enzyme", "Trypsin/P"]],
+        "io": [{"inputs": ["example-data/a.fasta"], "outputs": ["../workspaces-app/ws/wf/results/b.fasta"]}],
+    }}]}
+    lines = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app))
+    assert '"$APP"/example-data/a.fasta' in lines
+    assert '"$WORKSPACE"/wf/results/b.fasta' in lines
+    assert 'mkdir -p "$WORKSPACE"/wf/results' in lines
+    assert "Trypsin/P" in lines and "../" not in lines
+    local = "\n".join(script_lines(progress, Path("../workspaces-app/ws"), app, with_paths=True))
+    assert str(run / "b.fasta") in local

@@ -10,8 +10,8 @@ temporary). ``run_script`` writes them, step by step, as a bash script:
   the app's own files (its Python tools, example data) and ``DATA`` for input
   files kept elsewhere (a referenced folder, mounted data), so the script runs
   on another computer once those three are set;
-* ``with_paths=True`` keeps every path as the run used it, to run the commands
-  again on the same computer.
+* ``with_paths=True`` writes every path as an absolute path of the computer
+  the run was made on, to run the commands again there.
 
 The app ran the commands of one step side by side; the script runs them one
 after the other. Streamlit-free.
@@ -63,13 +63,30 @@ class _Paths:
     """Writes a path as the script names it."""
 
     def __init__(self, workspace: Path, app_dir: Optional[Path], with_paths: bool) -> None:
-        self.workspace = Path(workspace)
-        self.app_dir = Path(app_dir) if app_dir else None
+        self.base = Path(app_dir) if app_dir else Path.cwd()
+        self.workspace = Path(os.path.normpath(self.base / workspace))
+        self.app_dir = Path(os.path.normpath(self.base)) if app_dir else None
         self.with_paths = with_paths
         self.used: set = set()
 
+    def absolute(self, value) -> Optional[str]:
+        """``value`` as an absolute path when it is one; None when it is not a path.
+
+        The app runs its tools from its own folder and often passes paths
+        relative to it (``../workspaces-<app>/...``, ``example-data/...``): a
+        relative word with a folder part whose folder exists there counts too."""
+        if not isinstance(value, str) or not value or value.startswith("-"):
+            return None
+        if _is_path(value):
+            return value
+        if "/" not in value and os.sep not in value:
+            return None
+        candidate = os.path.normpath(self.base / value)
+        return candidate if os.path.isdir(os.path.dirname(candidate)) else None
+
     def split(self, path: str) -> tuple:
         """(variable, path below it); variable None keeps the path as it is."""
+        path = self.absolute(path) or path
         if self.with_paths:
             return None, path
         for variable, folder in (("WORKSPACE", self.workspace), ("APP", self.app_dir)):
@@ -80,7 +97,7 @@ class _Paths:
 
     def shell(self, value: str) -> str:
         """``value`` as one shell word."""
-        if not _is_path(value):
+        if self.absolute(value) is None:
             return shlex.quote(value)
         variable, rel = self.split(value)
         if variable is None:
@@ -111,7 +128,7 @@ def _heredoc_text(value, paths: _Paths) -> str:
             return {k: mark(v) for k, v in item.items()}
         if isinstance(item, list):
             return [mark(v) for v in item]
-        if isinstance(item, str) and _is_path(item):
+        if paths.absolute(item) is not None:
             marks.append(paths.split(item))
             return f"@@PATH{len(marks) - 1}@@"
         return item
@@ -136,7 +153,8 @@ def _output_folders(step: dict, paths: _Paths) -> List[str]:
     folders = []
     for entry in (step.get("provenance") or {}).get("io") or []:
         for output in entry.get("outputs") or []:
-            if not isinstance(output, str) or not _is_path(output):
+            output = paths.absolute(output)
+            if output is None:
                 continue
             parent = str(Path(output).parent)
             word = paths.shell(parent)
