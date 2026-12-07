@@ -1,0 +1,190 @@
+"""A run's command lines as a shell script (``src/workflow/command_lines.py``).
+
+run_topp() and run_python() record the commands they run; the script writes
+them step by step, with the run's folders as variables (WORKSPACE, APP, DATA),
+so the analysis runs again on another computer. The end-to-end test runs a
+script made from a real run (a fake TOPP tool on PATH and a Python tool) in a
+second workspace and checks it writes the same outputs.
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import zipfile
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(PROJECT_ROOT)
+
+mock_streamlit = MagicMock()
+mock_streamlit.session_state = {}
+
+_original_streamlit = sys.modules.get("streamlit")
+_original_pyopenms = sys.modules.get("pyopenms")
+sys.modules["streamlit"] = mock_streamlit
+if _original_pyopenms is None:
+    sys.modules["pyopenms"] = MagicMock()
+
+from src.workflow.ParameterManager import ParameterManager
+from src.workflow.CommandExecutor import CommandExecutor
+from src.workflow.Logger import Logger
+from src.workflow.command_lines import PARAMS_FILE, SCRIPT_NAME, run_script, script_lines
+from src.workflow.progress import progress_path, read_progress
+from src.workflow.RunManager import FINISHED, RunManager
+
+if _original_streamlit is not None:
+    sys.modules["streamlit"] = _original_streamlit
+else:
+    sys.modules.pop("streamlit", None)
+if _original_pyopenms is None:
+    sys.modules.pop("pyopenms", None)
+
+for _key in list(sys.modules.keys()):
+    if _key.startswith("src.workflow"):
+        sys.modules.pop(_key, None)
+
+# Copies -in to -out with a prefix taken from -prefix
+FAKE_TOOL = """#!{python}
+import sys
+args = sys.argv[1:]
+if "-write_ini" in args:
+    sys.exit(0)
+src, dst = args[args.index("-in") + 1], args[args.index("-out") + 1]
+prefix = args[args.index("-prefix") + 1] if "-prefix" in args else ""
+open(dst, "w").write(prefix + open(src).read())
+"""
+
+PY_TOOL = '''import json, sys
+DEFAULTS = [
+    {"key": "in", "value": [], "hide": True},
+    {"key": "out", "value": [], "hide": True},
+    {"key": "suffix", "value": "!"},
+]
+if __name__ == "__main__":
+    params = json.load(open(sys.argv[1]))
+    text = open(params["in"][0]).read()
+    open(params["out"][0], "w").write(text.upper() + params["suffix"])
+'''
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    """A workspace with one workflow, a fake TOPP tool on PATH and a Python tool in the app."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    tool = bin_dir / "FakeCopy"
+    tool.write_text(FAKE_TOOL.format(python=sys.executable))
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    app = tmp_path / "app"
+    (app / "src" / "python-tools").mkdir(parents=True)
+    (app / "src" / "python-tools" / "shout.py").write_text(PY_TOOL)
+    (app / "settings.json").write_text(
+        json.dumps({"online_deployment": False, "max_threads": {"local": 2, "online": 1}})
+    )
+    monkeypatch.chdir(app)
+    ws = tmp_path / "workspace one"
+    wf_dir = ws / "my-workflow"
+    (wf_dir / "pids").mkdir(parents=True)
+    pm = ParameterManager(wf_dir)
+    pm.params_file.write_text(json.dumps({"max_threads": 2}))
+    return tmp_path, app, ws, wf_dir, CommandExecutor(wf_dir, Logger(wf_dir), pm)
+
+
+def _run(executor, ws, data):
+    """Two files through FakeCopy (one in the workspace, one kept outside it), then the Python tool."""
+    inputs = [ws / "my-workflow" / "input-files" / "mzML" / "a file.txt", data / "b.txt"]
+    inputs[0].parent.mkdir(parents=True)
+    inputs[0].write_text("alpha")
+    inputs[1].write_text("beta's")
+    out = ws / "my-workflow" / "results" / "copied"
+    out.mkdir(parents=True)
+    outs = [out / "a file.out", out / "b.out"]
+    assert executor.run_topp("FakeCopy", {"in": [str(p) for p in inputs], "out": [str(p) for p in outs]},
+                             custom_params={"prefix": "$x "})
+    final = ws / "my-workflow" / "results" / "final.txt"
+    assert executor.run_python("shout", {"in": [str(outs[0])], "out": [str(final)]})
+    return outs + [final]
+
+
+def test_run_topp_and_run_python_record_their_command_lines(workspace):
+    _, _, ws, wf_dir, executor = workspace
+    data = ws.parent / "data"
+    data.mkdir()
+    _run(executor, ws, data)
+    steps = read_progress(wf_dir)["steps"]
+    topp, python = steps[0]["provenance"], steps[1]["provenance"]
+    assert len(topp["commands"]) == 2
+    assert topp["commands"][0][0] == "FakeCopy"
+    assert "-prefix" in topp["commands"][0]
+    assert python["commands"][0][2] == PARAMS_FILE
+    assert python["params_file"]["suffix"] == "!"
+    assert python["params_file"]["in"] == [str(ws / "my-workflow" / "results" / "copied" / "a file.out")]
+
+
+def test_the_script_names_the_folders_by_variables(workspace):
+    _, app, ws, wf_dir, executor = workspace
+    data = ws.parent / "data"
+    data.mkdir()
+    _run(executor, ws, data)
+    script = run_script(wf_dir, title="A test run")
+    assert script.startswith("#!/usr/bin/env bash\n# A test run\n")
+    assert 'WORKSPACE="${WORKSPACE:-.}"' in script
+    assert 'APP="${APP:-.}"' in script and 'DATA="${DATA:-.}"' in script
+    # No path of this computer is left in it
+    assert str(ws) not in script and str(app) not in script and str(data) not in script
+    assert "\"$DATA\"/b.txt" in script
+    assert "\"$WORKSPACE\"/'my-workflow/input-files/mzML/a file.txt'" in script
+    assert "python3 \"$APP\"/src/python-tools/shout.py" in script
+    assert "# Step 1: FakeCopy" in script and "# Step 2: shout.py" in script
+
+    local = run_script(wf_dir, with_paths=True)
+    assert "WORKSPACE=" not in local
+    assert str(data / "b.txt") in local
+
+
+def test_the_script_runs_the_analysis_again_elsewhere(workspace):
+    """Run in a second workspace, the script writes what the run wrote."""
+    tmp_path, app, ws, wf_dir, executor = workspace
+    data = ws.parent / "data"
+    data.mkdir()
+    outputs = _run(executor, ws, data)
+    expected = [p.read_text() for p in outputs]
+    assert expected == ["$x alpha", "$x beta's", "$X ALPHA!"]
+    script = Path(tmp_path, SCRIPT_NAME)
+    script.write_text(run_script(wf_dir))
+
+    other = tmp_path / "workspace two"
+    shutil.copytree(ws / "my-workflow" / "input-files", other / "my-workflow" / "input-files")
+    env = dict(os.environ, WORKSPACE=str(other), APP=str(app), DATA=str(data),
+               PATH=f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}")
+    done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert [Path(str(p).replace(str(ws), str(other))).read_text() for p in outputs] == expected
+
+
+def test_a_run_without_command_lines_has_no_script(tmp_path):
+    progress = {"steps": [{"tool": "Old", "provenance": {"kind": "topp", "program": "Old", "io": []}}]}
+    assert script_lines(progress, tmp_path) == []
+    assert run_script(tmp_path) == ""
+
+
+def test_a_run_zip_holds_its_script(workspace):
+    _, _, ws, wf_dir, executor = workspace
+    data = ws.parent / "data"
+    data.mkdir()
+    _run(executor, ws, data)
+    runs = RunManager(wf_dir)
+    run_id = runs.new_run("First")
+    target = progress_path(runs.run_dir(run_id))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(progress_path(wf_dir), target)
+    runs.finish(run_id, FINISHED)
+    with zipfile.ZipFile(runs.zip(run_id)) as zf:
+        assert SCRIPT_NAME in zf.namelist()
+        assert '# Run "First" of my-workflow' in zf.read(SCRIPT_NAME).decode()

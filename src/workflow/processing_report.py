@@ -276,22 +276,33 @@ def build_report(
     }
 
 
-def report_for(workflow_dir: Path, run_id: Optional[str] = None, settings: Optional[dict] = None,
-               workflow: str = "") -> dict:
-    """``build_report`` for a run of ``workflow_dir`` (or its last run, without ``run_id``)."""
+def run_progress(workflow_dir: Path, run_id: Optional[str] = None) -> tuple:
+    """The ``progress.json`` of a run of ``workflow_dir`` and the run's id.
+
+    Without ``run_id``: the last run, that is the newest run folder of a
+    multi-run workflow (whose logs are still the workflow's own) or the
+    workflow's own logs; the id is None without run folders.
+    """
     from .progress import read_progress  # pylint: disable=import-outside-toplevel
 
     workflow_dir = Path(workflow_dir)
     latest = run_id is None
     if latest:
-        # A multi-run workflow: the newest run, whose logs are still the workflow's own
         runs_dir = Path(workflow_dir, "runs")
         runs = sorted((d for d in runs_dir.iterdir() if Path(d, "run.json").exists()),
                       key=lambda d: d.name, reverse=True) if runs_dir.is_dir() else []
         run_id = runs[0].name if runs else None
     base = Path(workflow_dir, "runs", run_id) if run_id else workflow_dir
     progress = read_progress(base) if not latest else None
-    progress = progress or read_progress(workflow_dir if latest else base)
+    return progress or read_progress(workflow_dir if latest else base), run_id
+
+
+def report_for(workflow_dir: Path, run_id: Optional[str] = None, settings: Optional[dict] = None,
+               workflow: str = "") -> dict:
+    """``build_report`` for a run of ``workflow_dir`` (or its last run, without ``run_id``)."""
+    workflow_dir = Path(workflow_dir)
+    progress, run_id = run_progress(workflow_dir, run_id)
+    base = Path(workflow_dir, "runs", run_id) if run_id else workflow_dir
     run, params = None, {}
     if run_id:
         try:
