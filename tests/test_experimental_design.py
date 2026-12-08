@@ -167,6 +167,15 @@ def test_read_maxquant_design_template_splits_replicates():
     assert list(align_design(design, FILES)["condition"]) == ["ctrl", "ctrl", "treat", "treat"]
 
 
+def test_trailing_replicate_numbers_in_several_spellings():
+    text = "Name\tExperiment\n" + "".join(
+        f"f{i}\t{e}\n" for i, e in enumerate(["ratio01_1", "ratio01_2", "ctrl_rep_1", "ctrl_rep_2", "A1", "A2"])
+    )
+    design = read_design(text)
+    assert list(design["condition"]) == ["ratio01", "ratio01", "ctrl", "ctrl", "A", "A"]
+    assert list(design["replicate"]) == [1, 2, 1, 2, 1, 2]
+
+
 def test_maxquant_experiments_without_replicate_numbers_stay_conditions():
     text = "Name\tFraction\tExperiment\nA\t1\tliver\nB\t2\tliver\nC\t1\tbrain\n"
     design = read_design(text)

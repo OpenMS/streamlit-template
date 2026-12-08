@@ -208,7 +208,11 @@ _TABLE_HEADERS = [
     ("fraction", re.compile(r"^fraction$", re.I)),
 ]
 
-_TRAILING_REPLICATE = re.compile(r"^(.*?[^\d_\-. ])[_\-. ]?(?:r|rep|br|replicate)?0*(\d+)$", re.I)
+# ctrl_1, ctrl_rep2, ratio01_3 (a separator before the number) or ctrlR2, A1 (none)
+_TRAILING_REPLICATE = (
+    re.compile(r"^(.+?)[_\-. ]+(?:r|rep|br|replicate)?[_\-. ]?0*(\d+)$", re.I),
+    re.compile(r"^(.*?[^\d_\-. ])(?:r|rep|br|replicate)?0*(\d+)$", re.I),
+)
 
 
 def _split_replicates(design: pd.DataFrame) -> pd.DataFrame:
@@ -219,7 +223,10 @@ def _split_replicates(design: pd.DataFrame) -> pd.DataFrame:
     some condition then has more than one replicate; otherwise the names stay
     as they are.
     """
-    matches = [_TRAILING_REPLICATE.match(str(c)) for c in design["condition"]]
+    matches = [
+        next((m for m in (p.match(str(c)) for p in _TRAILING_REPLICATE) if m), None)
+        for c in design["condition"]
+    ]
     if not matches or not all(matches):
         return design
     split = pd.DataFrame({"condition": [m.group(1) for m in matches], "replicate": [int(m.group(2)) for m in matches]})
