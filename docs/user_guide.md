@@ -70,7 +70,7 @@ Workflows that keep their runs store every analysis you start as its own result 
 ## Running a workflow
 
 - **Start Workflow** on the Run page starts the analysis. While it runs, the page shows the tool that is running and its progress per file.
-- **🔔 Notify me when it ends**: while a run is going, this button asks the browser for permission to notify you. When the run ends while you are in another tab, the tab title shows the outcome (✓ finished, ✗ failed, ■ cancelled) and a browser notification tells you.
+- **🔔 Notify me when it ends**: while a run is going, this button asks the browser for permission to notify you. When the run ends while you are in another tab, the tab title shows the outcome (✓ finished, ✗ failed, ■ cancelled), and, if you allowed notifications, a browser notification tells you as well.
 - **Files a tool fails on**: some workflow steps go on without the files a tool cannot process, for example a cut-off mzML in a large study. The Run page then says how many files were left out, names each one with its error, and keeps the tool output in an expander.
 - **Methods**: the **Methods** expander on the Run page holds a methods section for a publication: the input files, the app and OpenMS version, each tool in order and the parameters that differ from the defaults, followed by the references. Copy it or download it as text; the configure page offers the same as **📑 Methods** once a run has finished a tool. The text is a draft that says what was run, not why.
 
