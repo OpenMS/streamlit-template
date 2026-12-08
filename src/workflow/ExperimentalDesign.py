@@ -208,10 +208,11 @@ _TABLE_HEADERS = [
     ("fraction", re.compile(r"^fraction$", re.I)),
 ]
 
-# ctrl_1, ctrl_rep2, ratio01_3 (a separator before the number) or ctrlR2, A1 (none)
+# ctrl_1, ctrl_rep2, ratio01_3 (a separator before the number) or liver2, A1
+# (none: the number alone, so no letter of the condition is taken for a marker)
 _TRAILING_REPLICATE = (
     re.compile(r"^(.+?)[_\-. ]+(?:r|rep|br|replicate)?[_\-. ]?0*(\d+)$", re.I),
-    re.compile(r"^(.*?[^\d_\-. ])(?:r|rep|br|replicate)?0*(\d+)$", re.I),
+    re.compile(r"^(.*[^\d_\-. ])0*(\d+)$", re.I),
 )
 
 
@@ -265,7 +266,9 @@ def _from_table(text: str) -> pd.DataFrame:
         "fraction": table[found["fraction"]] if "fraction" in found else 1,
     })
     design = design[design["file"] != ""]
-    if "replicate" not in found:
+    # Only MaxQuant's Experiment names a sample; a Condition or Group column
+    # names the condition as the user meant it.
+    if "replicate" not in found and str(found["condition"]).strip().lower() == "experiment":
         design = _split_replicates(design.reset_index(drop=True))
     return design.drop_duplicates("file", keep="first")
 
@@ -290,7 +293,7 @@ def read_design(source: Union[str, Path, bytes]) -> pd.DataFrame:
     header = text.lstrip().split("\n", 1)[0].rstrip("\r").split("\t")
     if _is_sdrf(header):
         design = _from_sdrf(pd.read_csv(io.StringIO(text), sep="\t", dtype=str))
-    elif "Spectra_Filepath" in header or not text.strip():
+    elif ("Spectra_Filepath" in header and "Fraction_Group" in header) or not text.strip():
         design = _from_openms(text)
     else:
         design = _from_table(text)

@@ -215,3 +215,25 @@ def test_apply_design_keeps_unlisted_files_and_reports_unknown_names():
     assert unknown == ["other.raw"]
     assert list(design["condition"]) == ["base", "ctrl", "treat", "treat"]
     assert design.loc[0, "replicate"] == 3
+
+
+def test_condition_letters_are_not_taken_for_a_replicate_marker():
+    text = "Name\tExperiment\na\tliver1\nb\tliver2\nc\tlive1\nd\tlive2\n"
+    design = read_design(text)
+    assert list(design["condition"]) == ["liver", "liver", "live", "live"]
+    assert list(design["replicate"]) == [1, 2, 1, 2]
+
+
+def test_a_condition_column_is_kept_as_written():
+    # only MaxQuant's Experiment names a sample; a Condition column is taken as it is
+    text = "File\tCondition\nf1\tA1\nf2\tA2\n"
+    design = read_design(text)
+    assert list(design["condition"]) == ["A1", "A2"]
+    assert list(design["replicate"]) == [1, 1]
+
+
+def test_plain_table_with_a_spectra_filepath_column_keeps_its_values():
+    text = "Spectra_Filepath\tCondition\tReplicate\nf1.mzML\tctrl\t1\nf2.mzML\tctrl\t2\n"
+    design = read_design(text)
+    assert list(design["condition"]) == ["ctrl", "ctrl"]
+    assert list(design["replicate"]) == [1, 2]
