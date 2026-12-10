@@ -265,12 +265,18 @@ def _from_table(text: str) -> pd.DataFrame:
         "replicate": table[found["replicate"]] if "replicate" in found else 1,
         "fraction": table[found["fraction"]] if "fraction" in found else 1,
     })
-    design = design[design["file"] != ""]
-    # Only MaxQuant's Experiment names a sample; a Condition or Group column
-    # names the condition as the user meant it.
-    if "replicate" not in found and str(found["condition"]).strip().lower() == "experiment":
-        design = _split_replicates(design.reset_index(drop=True))
-    return design.drop_duplicates("file", keep="first")
+    design = design[design["file"] != ""].drop_duplicates("file", keep="first").reset_index(drop=True)
+    if "replicate" in found:
+        return design
+    if str(found["condition"]).strip().lower() == "experiment":
+        # MaxQuant's Experiment names a sample: its files are fractions of it
+        return _split_replicates(design)
+    # A Condition or Group column names the condition as the user meant it, and
+    # each of its files is a sample of its own (as in default_design); with a
+    # Fraction column, a sample's fractions share one replicate.
+    fraction = pd.to_numeric(design["fraction"], errors="coerce").fillna(1)
+    design["replicate"] = design.assign(_f=fraction).groupby(["condition", "_f"]).cumcount() + 1
+    return design
 
 
 def read_design(source: Union[str, Path, bytes]) -> pd.DataFrame:

@@ -237,3 +237,20 @@ def test_plain_table_with_a_spectra_filepath_column_keeps_its_values():
     design = read_design(text)
     assert list(design["condition"]) == ["ctrl", "ctrl"]
     assert list(design["replicate"]) == [1, 2]
+
+
+def test_table_without_replicate_column_keeps_each_file_a_sample():
+    # two files per condition and no Replicate column: four samples, not two technical replicates
+    text = "File\tCondition\na.raw\tControl\nb.raw\tControl\nc.raw\tTreated\nd.raw\tTreated\n"
+    design = read_design(text)
+    assert list(design["replicate"]) == [1, 2, 1, 2]
+    assert sorted(set(zip(design["condition"], design["replicate"]))) == [
+        ("Control", 1), ("Control", 2), ("Treated", 1), ("Treated", 2),
+    ]
+
+
+def test_table_without_replicate_column_keeps_fractions_of_a_sample_together():
+    text = "File\tCondition\tFraction\na1\tctrl\t1\na2\tctrl\t2\nb1\tctrl\t1\nb2\tctrl\t2\n"
+    design = read_design(text)
+    assert list(design["replicate"]) == [1, 1, 2, 2]
+    assert list(design["fraction"]) == [1, 2, 1, 2]
