@@ -271,11 +271,21 @@ def _from_table(text: str) -> pd.DataFrame:
     if str(found["condition"]).strip().lower() == "experiment":
         # MaxQuant's Experiment names a sample: its files are fractions of it
         return _split_replicates(design)
-    # A Condition or Group column names the condition as the user meant it, and
-    # each of its files is a sample of its own (as in default_design); with a
-    # Fraction column, a sample's fractions share one replicate.
+    # A Condition or Group column names the condition as the user meant it.
     fraction = pd.to_numeric(design["fraction"], errors="coerce").fillna(1)
-    design["replicate"] = design.assign(_f=fraction).groupby(["condition", "_f"]).cumcount() + 1
+    if fraction.nunique() < 2:
+        # no fractions: each file is a sample of its own (as in default_design)
+        design["replicate"] = design.groupby("condition").cumcount() + 1
+        return design
+    # Fractions: one sample per condition is unambiguous. With several, which
+    # fractions belong together cannot be told from the rows, so it must be said.
+    per_fraction = design.assign(_f=fraction).groupby(["condition", "_f"]).size()
+    if per_fraction.max() > 1:
+        raise ValueError(
+            "This table has fractions and several samples per condition, but no Replicate column "
+            "saying which fractions belong to one sample. Add a Replicate column and import it again."
+        )
+    design["replicate"] = 1
     return design
 
 

@@ -249,8 +249,22 @@ def test_table_without_replicate_column_keeps_each_file_a_sample():
     ]
 
 
-def test_table_without_replicate_column_keeps_fractions_of_a_sample_together():
-    text = "File\tCondition\tFraction\na1\tctrl\t1\na2\tctrl\t2\nb1\tctrl\t1\nb2\tctrl\t2\n"
+def test_table_with_fractions_of_one_sample_per_condition_needs_no_replicate_column():
+    text = "File\tCondition\tFraction\na1\tctrl\t1\na2\tctrl\t2\nb1\ttreat\t1\nb2\ttreat\t2\n"
     design = read_design(text)
-    assert list(design["replicate"]) == [1, 1, 2, 2]
+    assert list(design["replicate"]) == [1, 1, 1, 1]
     assert list(design["fraction"]) == [1, 2, 1, 2]
+
+
+def test_table_with_fractions_of_several_samples_needs_a_replicate_column():
+    # rows in any order: which fractions form a sample cannot be guessed
+    for rows in ("a1\tctrl\t1\na2\tctrl\t2\nb1\tctrl\t1\nb2\tctrl\t2\n",
+                 "a1\tctrl\t1\nb2\tctrl\t2\nb1\tctrl\t1\na2\tctrl\t2\n"):
+        try:
+            read_design("File\tCondition\tFraction\n" + rows)
+        except ValueError as e:
+            assert "Replicate" in str(e)
+        else:
+            raise AssertionError("expected ValueError")
+    text = "File\tCondition\tFraction\tReplicate\na1\tctrl\t1\t1\nb2\tctrl\t2\t2\nb1\tctrl\t1\t2\na2\tctrl\t2\t1\n"
+    assert list(read_design(text)["replicate"]) == [1, 2, 2, 1]
