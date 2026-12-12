@@ -100,6 +100,8 @@ _ENTRIES = [
      'The PSMs of the picked protein and peptide with charge, m/z, retention time and score; a click picks the PSM.'),
     ('identification_qc', 'identification', 'Identification QC', 'settings',
      "Small plots of a run's identifications: PrSMs per minute over retention time, sequence coverage and the median fragment mass error over retention time."),
+    ('shift_localization', 'identification', 'Shift localization', 'settings',
+     'Of the fragmentation spectra per run or group of runs: the share identified, the share whose hit carries a mass shift placed only on a window of residues, and the share where one observed fragment ion holds such a window whole.'),
     ('identifications_per_run', 'identification', 'Identifications per run', 'settings',
      'Bars of the entities each run of a comparison identified and those matched into it from other runs, side by side.'),
     ('identification_frequency', 'identification', 'Identification frequency', 'settings',
