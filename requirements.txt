@@ -75,7 +75,7 @@ pillow==12.3.0
     #   captcha
     #   matplotlib
     #   streamlit
-plotly==5.24.1
+plotly==7.2.0
     # via src (pyproject.toml)
 protobuf==6.33.5
     # via streamlit
