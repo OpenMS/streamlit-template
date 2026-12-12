@@ -20,6 +20,8 @@ _ENTRIES = [
      'One row per spectrum of a run, with its scan number, MS level, retention time, precursor mass and how many masses it holds. A click selects the spectrum.'),
     ('raw_heatmap', 'ms_data', 'Raw heatmap', 'settings',
      'The peaks of one MS level by retention time and m/z, coloured by log intensity, downsampled in levels so a whole run draws at once. A click selects the spectrum.'),
+    ('peak_map', 'ms_data', 'Peak map', 'settings',
+     'The peaks of one MS level by retention time and m/z, coloured by log intensity, switchable to a 3D drawing of the same points as stems as high as their intensity; zoom and selection carry over. A click selects the spectrum.'),
     ('peak_map_3d', 'ms_data', '3D peak map', 'settings',
      'The MS1 peaks of a run by m/z, retention time and intensity, the strongest peaks of each spectrum; the precursor spectrum of the selected spectrum drawn apart.'),
     ('chromatogram', 'ms_data', 'Chromatogram', 'settings',
