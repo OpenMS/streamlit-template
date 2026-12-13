@@ -25,6 +25,17 @@ thread, which lives as long as the server, avoids that, so an app that uses
 polars lists it in ``"preload"`` (a test checks this against requirements.txt)
 and the launcher imports it before the other modules. Every module is imported
 on the main thread for the same reason.
+
+Component files kept by the browser. Every custom component, each Insight
+plot and table among them, is an iframe of its own that loads its scripts and
+stylesheet. Streamlit serves those files with ``Cache-Control: public`` and no
+lifetime, so the browser asks the server again for every file in every frame,
+each time a view is opened. openms-insight's build puts every script,
+stylesheet and font in a ``hashed/`` folder under a name that carries a hash of
+its content (``hashed/index-6VIVes81.js``), so such a file cannot change behind
+its name, and the launcher lets browsers keep those for a year
+(``cache_hashed_component_files``). The page of a component, and every file of
+other components, keep Streamlit's headers.
 """
 
 from __future__ import annotations
@@ -80,8 +91,67 @@ def preload(modules=None, log=None) -> list:
     return loaded
 
 
+# Components whose builds guarantee that every file in a hashed/ folder is
+# named by a hash of its content. Streamlit names a component by the module
+# that declares it, and that name is the first part of a file's path. Only
+# openms-insight's build makes that promise (its vite.config.ts), so another
+# component's hashed/ folder keeps Streamlit's headers.
+HASHED_COMPONENTS = ("openms_insight.",)
+# Folder of such a build that holds only files named by a hash of their
+# content. The path alone decides, so a file whose name merely looks hashed is
+# never kept.
+HASHED_FOLDER = "hashed"
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+def is_hashed_file(path: str) -> bool:
+    """Whether a file sits in a ``hashed/`` folder of a component that promises it.
+
+    ``path`` is the component handler's: the component's name, then the path
+    of the file in its build.
+    """
+    parts = path.replace("\\", "/").split("/")
+    if len(parts) < 3 or not parts[0].startswith(HASHED_COMPONENTS):
+        return False
+    return HASHED_FOLDER in parts[1:-1] and not parts[-1].endswith(".html")
+
+
+def cache_hashed_component_files() -> list:
+    """Let browsers keep component files whose names carry a content hash.
+
+    Wraps ``set_extra_headers`` of Streamlit's component file handlers, so a
+    hashed file is sent with a one-year ``immutable`` lifetime; everything else
+    keeps Streamlit's own headers. Returns the handlers it changed (none when a
+    Streamlit version has neither).
+    """
+    changed = []
+    for module_name, class_name in (
+        ("streamlit.web.server.component_request_handler", "ComponentRequestHandler"),
+        ("streamlit.web.server.bidi_component_request_handler", "BidiComponentRequestHandler"),
+    ):
+        try:
+            handler = getattr(importlib.import_module(module_name), class_name)
+        except (ImportError, AttributeError):
+            continue
+        original = handler.set_extra_headers
+        if getattr(original, "_keeps_hashed_files", False):
+            changed.append(handler)
+            continue
+
+        def set_extra_headers(self, path, _original=original):
+            _original(self, path)
+            if is_hashed_file(path):
+                self.set_header("Cache-Control", IMMUTABLE)
+
+        set_extra_headers._keeps_hashed_files = True
+        handler.set_extra_headers = set_extra_headers
+        changed.append(handler)
+    return changed
+
+
 def main(argv=None) -> int:
     preload()
+    cache_hashed_component_files()
     from streamlit.web import cli
 
     sys.argv = ["streamlit", *(sys.argv[1:] if argv is None else argv)]
