@@ -23,11 +23,13 @@ updates:
     cooldown:
       default-days: 5
     # Versions Streamlit itself does not allow (streamlit 1.54: cachetools<7,
-    # pillow<13, watchdog<7). A PR for them can never install; drop an entry
+    # pandas<3, pillow<13, watchdog<7). A PR for them can never install; drop an entry
     # when a Streamlit upgrade lifts the cap.
     ignore:
       - dependency-name: "cachetools"
         versions: [">=7"]
+      - dependency-name: "pandas"
+        versions: [">=3"]
       - dependency-name: "pillow"
         versions: [">=13"]
       - dependency-name: "watchdog"
