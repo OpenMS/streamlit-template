@@ -65,3 +65,62 @@ def test_workflow_page_without_captcha(monkeypatch, tmp_path):
     assert not app.exception
     assert app.session_state["controllo"] is True
     assert not any("robot" in t.value for t in app.title)
+
+
+def _with_matomo(page, monkeypatch, tmp_path, online=True):
+    app = _online(page, monkeypatch, tmp_path)
+    app.session_state.settings["online_deployment"] = online
+    app.session_state.settings["analytics"]["matomo"]["enabled"] = True
+    return app
+
+
+@pytest.mark.parametrize(
+    "page", ["content/quickstart.py", "content/documentation.py"]
+)
+def test_consent_is_asked_on_pages_without_captcha(page, monkeypatch, tmp_path):
+    """The tracking consent does not wait for the captcha: the first page a
+    visitor opens asks for it, and nothing below it is drawn until they answer."""
+    app = _with_matomo(page, monkeypatch, tmp_path)
+    app.run(timeout=30)
+    assert not app.exception
+    assert app.session_state["tracking_consent"] is None  # asked, not answered
+    assert not app.title  # the page waits for the answer
+    assert "controllo" not in app.session_state  # no captcha on this page
+
+
+def test_consent_answered_opens_page_and_tracks(monkeypatch, tmp_path):
+    app = _with_matomo("content/documentation.py", monkeypatch, tmp_path)
+    app.session_state.tracking_consent = {"matomo": True}
+    app.run(timeout=30)
+    assert not app.exception
+    assert app.title and app.title[0].value == "Documentation"
+    assert app.session_state["tracking_consent"] == {"matomo": True}
+
+
+def test_local_app_never_asks_for_consent(monkeypatch, tmp_path):
+    app = _with_matomo("content/documentation.py", monkeypatch, tmp_path, online=False)
+    monkeypatch.setattr(
+        "src.common.common.local_workspaces_dir", lambda settings: tmp_path, raising=False
+    )
+    app.run(timeout=30)
+    assert not app.exception
+    assert app.title and app.title[0].value == "Documentation"
+
+
+def test_tracking_services():
+    from src.common.captcha_ import tracking_services
+
+    settings = {
+        "online_deployment": True,
+        "analytics": {
+            "google-analytics": {"enabled": False},
+            "piwik-pro": {"enabled": False},
+            "matomo": {"enabled": True},
+        },
+    }
+    assert tracking_services(settings) == {
+        "google_analytics": False, "piwik_pro": False, "matomo": True,
+    }
+    settings["online_deployment"] = False
+    assert not any(tracking_services(settings).values())
+    assert not any(tracking_services({}).values())
