@@ -74,18 +74,30 @@ def _with_matomo(page, monkeypatch, tmp_path, online=True):
     return app
 
 
-@pytest.mark.parametrize(
-    "page", ["content/quickstart.py", "content/documentation.py"]
-)
+# Quick Start cannot run on its own in AppTest (its page links need the
+# navigation of app.py), so Documentation stands for the pages without captcha.
+@pytest.mark.parametrize("page", ["content/documentation.py"])
 def test_consent_is_asked_on_pages_without_captcha(page, monkeypatch, tmp_path):
     """The tracking consent does not wait for the captcha: the first page a
-    visitor opens asks for it, and nothing below it is drawn until they answer."""
+    visitor opens asks for it. A page that only explains the app is drawn
+    below the banner, so it opens even when the banner cannot load."""
     app = _with_matomo(page, monkeypatch, tmp_path)
     app.run(timeout=30)
     assert not app.exception
     assert app.session_state["tracking_consent"] is None  # asked, not answered
-    assert not app.title  # the page waits for the answer
+    assert app.title  # drawn below the banner, without waiting
     assert "controllo" not in app.session_state  # no captcha on this page
+
+
+def test_analysis_page_waits_for_consent(monkeypatch, tmp_path):
+    """A page with the captcha shows nothing, not even the captcha, until the
+    visitor answered the consent banner."""
+    app = _with_matomo("content/topp_workflow_parameter.py", monkeypatch, tmp_path)
+    app.run(timeout=30)
+    assert not app.exception
+    assert app.session_state["tracking_consent"] is None
+    assert not app.title
+    assert "controllo" not in app.session_state
 
 
 def test_consent_answered_opens_page_and_tracks(monkeypatch, tmp_path):

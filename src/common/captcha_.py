@@ -226,7 +226,7 @@ def tracking_services(settings: dict) -> dict:
     }
 
 
-def consent_control(privacy_policy_url: str = "") -> None:
+def consent_control(privacy_policy_url: str = "", block: bool = True) -> None:
     """Ask an online visitor for tracking consent, once per session.
 
     Called by page_setup() on every page, whether or not the page asks for the
@@ -235,6 +235,12 @@ def consent_control(privacy_policy_url: str = "") -> None:
     before they answer, and only the services they accept afterwards
     (page_setup() reads ``tracking_consent``). Returns at once in the local
     app, when no analytics service is enabled, or once the visitor answered.
+
+    ``block=True`` stops the page until the visitor answers (the analysis
+    pages, which then ask for the captcha). With ``block=False`` the banner is
+    shown and the page is drawn below it, so a page that only explains the app
+    stays usable when the banner cannot load (its script blocked or its server
+    unreachable); the answer reruns the page once it comes.
     """
     services = tracking_services(st.session_state.settings)
     if not any(services.values()):
@@ -249,12 +255,12 @@ def consent_control(privacy_policy_url: str = "") -> None:
         st.session_state.tracking_consent = consent_component(
             **services, privacy_policy=privacy_policy_url
         )
-        if st.session_state.tracking_consent is None:
-            # No response by user yet
-            st.stop()
-        else:
-            # Consent choice was made
-            st.rerun()
+    if st.session_state.tracking_consent is not None:
+        # Consent choice was made
+        st.rerun()
+    if block:
+        # No response by user yet
+        st.stop()
 
 
 def captcha_control(privacy_policy_url: str = ""):

@@ -999,7 +999,10 @@ def page_setup(page: str = "", captcha: bool = True) -> dict[str, Any]:
     # Online, ask for the tracking consent on whichever page the visitor
     # opens first, captcha or not, so every visit can be counted once the
     # visitor agrees.
-    consent_control(privacy_policy_url=get_legal_links()["privacy"])
+    # A page with the captcha waits for the answer; a page that only explains
+    # the app is drawn below the banner, so it opens even when the banner
+    # cannot load.
+    consent_control(privacy_policy_url=get_legal_links()["privacy"], block=captcha)
 
     # Online, ask for the captcha once per session (it sets "controllo"),
     # unless the page only explains the app.
