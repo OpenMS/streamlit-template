@@ -274,3 +274,39 @@ def test_a_file_on_disk_and_still_listed_by_the_import_is_offered_once(tmp_path,
     )
     options = StreamlitUI._input_file_options(ui, "mzML-files")
     assert sorted(Path(o).name for o in options) == ["a.mzML", "b.mzML"]
+
+
+def test_the_badge_loads_the_download_code_only_for_a_workspace_with_an_import():
+    """Every page draws the badge, so importing it must not load the download
+    code (the import job and requests): a workspace without an import never
+    needs it."""
+    import subprocess
+
+    code = (
+        "import sys\n"
+        "import src.data_import.badge as badge\n"
+        "from src.data_import import pending\n"
+        "assert badge.STATUS_FILES == f'*/{pending.JOB_FOLDER}/status.json'\n"
+    )
+    loaded = (
+        "import sys\n"
+        "import src.data_import.badge\n"
+        "print(','.join(m for m in ('src.data_import.job', 'src.data_import.pending',"
+        " 'requests') if m in sys.modules))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", loaded], cwd=PROJECT_ROOT,
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "", f"importing the badge loaded {out}"
+    subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, check=True)
+
+
+def test_the_badge_shows_nothing_for_a_workspace_without_an_import(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from src.data_import import badge
+
+    st = MagicMock()
+    st.session_state = {}
+    monkeypatch.setattr(badge, "st", st)
+    (tmp_path / "wf").mkdir()
+    badge.import_badge(tmp_path)
+    assert not st.method_calls
