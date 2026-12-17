@@ -26,7 +26,7 @@ except ImportError:
 from src.common.developer import render_developer_toggle
 from src.workflow import linked_folders
 from src.common.other_apps import render_other_apps_sidebar
-from src.common.captcha_ import captcha_control
+from src.common.captcha_ import captcha_control, consent_control
 from src.common.download_tracking import tracker_script, tracking_enabled
 from src.common.admin import (
     is_admin_configured,
@@ -767,10 +767,11 @@ def page_setup(page: str = "", captcha: bool = True) -> dict[str, Any]:
 
     Args:
         page (str, optional): The name of the current page, by default "".
-        captcha (bool, optional): Online, ask for the captcha (and the
-            tracking consent) before the page is drawn, once per session.
-            Pages that only explain the app (Quick Start, Documentation)
-            pass False, so they open without it; the workflow pages keep it.
+        captcha (bool, optional): Online, ask for the captcha before the
+            page is drawn, once per session. Pages that only explain the app
+            (Quick Start, Documentation) pass False, so they open without it;
+            the workflow pages keep it. The tracking consent does not depend
+            on it: online, every page asks for it until the visitor answered.
 
     Returns:
         dict[str, Any]: A dictionary containing the parameters loaded from the parameter file.
@@ -994,6 +995,14 @@ def page_setup(page: str = "", captcha: bool = True) -> dict[str, Any]:
         pass
     else:
         set_image_format(st.session_state.get("image-format", "svg"))
+
+    # Online, ask for the tracking consent on whichever page the visitor
+    # opens first, captcha or not, so every visit can be counted once the
+    # visitor agrees.
+    # A page with the captcha waits for the answer; a page that only explains
+    # the app is drawn below the banner, so it opens even when the banner
+    # cannot load.
+    consent_control(privacy_policy_url=get_legal_links()["privacy"], block=captcha)
 
     # Online, ask for the captcha once per session (it sets "controllo"),
     # unless the page only explains the app.

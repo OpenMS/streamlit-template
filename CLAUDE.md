@@ -124,7 +124,7 @@ presets.json              # Named parameter sets per TOPP workflow
 content/                  # One .py per Streamlit page
 src/
   common/common.py        # page_setup(), load_params(), save_params(), show_fig(), show_table(), sidebar
-  common/captcha_.py      # Captcha + GDPR consent gate (online mode only)
+  common/captcha_.py      # Captcha and GDPR consent gates (online mode only)
   common/admin.py         # Admin-password gate for "save workspace as demo"
   Workflow.py             # Example WorkflowManager subclass
   workflow/               # The TOPP Workflow Framework (see below)
@@ -170,7 +170,7 @@ st.number_input("X", value=params["example-x-dimension"], key="example-x-dimensi
 save_params(params)
 ```
 
-`page_setup()` must be the first call — it loads settings, resolves the workspace, renders the sidebar and, online, asks for the captcha once per session; a page that only explains the app (Quick Start, Documentation) passes `page_setup(captcha=False)` and opens without it. A whole deployment runs without the captcha when `"captcha": {"enabled": false}` is in settings.json or the environment variable `CAPTCHA_ENABLED=false` is set (the variable wins, so one instance of an image, a demo site for example, can switch it off; `captcha_enabled()` in `src/common/captcha_.py`); the consent banner is still shown. Widget `key`s must exist verbatim in `default-parameters.json`; `save_params()` copies matching session-state values into `<workspace>/params.json`. Display-only pages skip `save_params()`. A page that skips `page_setup()` also misses the theme's layout style sheet (`tests/test_theme.py` checks every menu page calls it).
+`page_setup()` must be the first call — it loads settings, resolves the workspace, renders the sidebar and, online, asks for the captcha once per session; a page that only explains the app (Quick Start, Documentation) passes `page_setup(captcha=False)` and opens without it. A whole deployment runs without the captcha when `"captcha": {"enabled": false}` is in settings.json or the environment variable `CAPTCHA_ENABLED=false` is set (the variable wins, so one instance of an image, a demo site for example, can switch it off; `captcha_enabled()` in `src/common/captcha_.py`). The tracking consent is apart from the captcha: online, `page_setup()` asks for it (`consent_control()`, the GDPR banner of `gdpr_consent/`) on whichever page the visitor opens first, Quick Start included, before anything is tracked, and their answer holds for the session (a page with the captcha waits for the answer; a page with `captcha=False` is drawn below the banner, so it opens even when the banner's script cannot load); it is asked whenever an analytics service is enabled, with or without the captcha. Widget `key`s must exist verbatim in `default-parameters.json`; `save_params()` copies matching session-state values into `<workspace>/params.json`. Display-only pages skip `save_params()`. A page that skips `page_setup()` also misses the theme's layout style sheet (`tests/test_theme.py` checks every menu page calls it).
 
 Register pages in `app.py` under a named section:
 
