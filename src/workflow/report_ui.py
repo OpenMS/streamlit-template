@@ -5,6 +5,7 @@ from typing import Optional
 
 import streamlit as st
 
+from .command_lines import run_script
 from .methods_text import methods_text
 from .processing_report import file_stem, report_for, to_markdown, to_pdf
 from .progress import progress_path
@@ -59,6 +60,53 @@ def methods_box(report: dict, stem: str, key: str, compact: bool = False) -> Non
         st.code(text, language=None, wrap_lines=True)
         st.download_button("Download", text, file_name=f"{stem}-methods.txt", mime="text/plain",
                            key=f"{key}-methods-txt", icon=":material/download:")
+
+
+_COMMANDS_HELP = ("The command lines this run ran, step by step, as a shell script: to run "
+                  "the analysis again on the command line or a cluster, or to check exactly "
+                  "what was run.")
+
+
+@st.cache_data(max_entries=32, show_spinner=False)
+def _script(workflow_dir: str, run_id: Optional[str], with_paths: bool, title: str, stamp: tuple) -> str:
+    try:
+        return run_script(Path(workflow_dir), run_id, with_paths=with_paths, title=title)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+
+
+def commands_box(workflow_dir: Path, run_id: Optional[str], stem: str, key: str, title: str = "",
+                 compact: bool = False) -> None:
+    """**Command lines**: the run's commands as a shell script (``command_lines.py``).
+
+    The script names its folders by variables, so it runs on another computer;
+    the local app also offers it with this computer's paths. ``compact`` (a row
+    of a run list) draws only the download. Nothing for a run made before the
+    app kept its command lines.
+    """
+    stamp = _stamp(workflow_dir, run_id)
+    script = _script(str(workflow_dir), run_id, False, title, stamp)
+    if not script:
+        return
+    name = f"{stem}-commands.sh"
+    if compact:
+        st.download_button("⌨️ Command lines", script, file_name=name, mime="text/x-shellscript",
+                           key=f"{key}-commands-sh", help=_COMMANDS_HELP, width="stretch")
+        return
+    with st.popover("Command lines", icon=":material/terminal:", help=_COMMANDS_HELP):
+        st.caption("Set WORKSPACE, APP and DATA at the top to the folders on the computer that "
+                   "runs it. The TOPP tools must be on PATH.")
+        st.code(script, language="bash", wrap_lines=False, height=360)
+        with st.container(horizontal=True):
+            st.download_button("Download", script, file_name=name, mime="text/x-shellscript",
+                               key=f"{key}-commands-sh", icon=":material/download:")
+            if st.session_state.get("location") == "local":
+                st.download_button(
+                    "With this computer's paths", _script(str(workflow_dir), run_id, True, title, stamp),
+                    file_name=f"{stem}-commands-local.sh", mime="text/x-shellscript",
+                    key=f"{key}-commands-local-sh", icon=":material/download:",
+                    help="The paths as the run used them, to run the commands again here.",
+                )
 
 
 def run_methods(workflow_dir: Path, run_id: Optional[str] = None, workflow: str = "") -> tuple:
@@ -133,6 +181,7 @@ def report_buttons(
             st.download_button("📄 PDF", pdf, file_name=f"{stem}.pdf", mime="application/pdf",
                                key=f"{key}-pdf", help=help_text, width="stretch")
         methods_box(report, stem, key, compact=True)
+        commands_box(workflow_dir, run_id, stem, key, title=_title(report), compact=True)
         return
     with st.container(horizontal=True, vertical_alignment="center"):
         st.markdown("**Processing report**", help=help_text)
@@ -143,3 +192,13 @@ def report_buttons(
                                key=f"{key}-pdf", icon=":material/picture_as_pdf:")
         if methods:
             methods_box(report, stem, key)
+        commands_box(workflow_dir, run_id, stem, key, title=_title(report))
+
+
+def _title(report: dict) -> str:
+    """The script's first comment: the run, the app and its version."""
+    app_info = report.get("app") or {}
+    app = " ".join(str(v) for v in (app_info.get("name"), app_info.get("version")) if v)
+    run = (report.get("run") or {}).get("name")
+    what = f"Run \"{run}\"" if run else "The last run"
+    return f"{what} of {report.get('workflow') or 'the workflow'}" + (f", {app}" if app else "")
