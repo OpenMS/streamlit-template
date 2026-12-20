@@ -353,18 +353,20 @@ def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dic
     file left out by several attempts of one tool is listed once, by the first.
     """
     found = []
-    listed = set()
+    listed = set()  # (tool, file) left out by an earlier step
     for step in (state or {}).get("steps", []):
         if left_out is not None and bool(step.get("allow_failed")) != left_out:
             continue
+        here = set()
         for i, entry in enumerate(step["files"]):
-            if entry["status"] != FAILED or entry.get("recovered"):
+            if entry["status"] != FAILED or "recovered" in entry:
                 continue
             if step.get("allow_failed"):
+                # Within one step two inputs may share a name: keep both.
                 key = (step["tool"], entry["name"])
                 if key in listed:
                     continue
-                listed.add(key)
+                here.add(key)
             output = entry.get("output", [])
             found.append(
                 {
@@ -376,6 +378,7 @@ def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dic
                     "file": entry["name"],
                 }
             )
+        listed |= here
     return found
 
 
