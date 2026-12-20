@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .RunManager import FOLLOW_UP_FILE, FOLLOW_UP_KEY, RUN_NAME_FILE, RUN_NAME_KEY, RunManager
 from .process_state import register_process_marker
+from .reasons import REASONS_KEY, take as take_reasons
 
 APP_ROOT = str(Path(__file__).resolve().parents[2])
 
@@ -66,12 +67,18 @@ def prepare(workflow_dir: Path, multi_run: bool, name: str = "") -> str | None:
     params = stored if stored is not None else {}
     info = params.pop(FOLLOW_UP_KEY, None)
     given = params.pop(RUN_NAME_KEY, None)
+    had_reasons = REASONS_KEY in params
+    # Why an assistant started this run and chose its settings: kept with
+    # this run's settings only (see reasons.py).
+    reasons = take_reasons(params)
     name = name or (given.strip() if isinstance(given, str) else "")
     run_id = None
     if multi_run:
         adds_to = info.get("adds_to") if isinstance(info, dict) else None
         if stored is not None:
-            _write(params_file, {**params, **({FOLLOW_UP_KEY: info} if info is not None else {})})
+            _write(params_file, {**params,
+                                 **({FOLLOW_UP_KEY: info} if info is not None else {}),
+                                 **({REASONS_KEY: reasons} if reasons else {})})
         run_id = RunManager(workflow_dir).new_run(name, params_file, adds_to=adds_to)
     else:
         sidecar = Path(workflow_dir, FOLLOW_UP_FILE)
@@ -84,7 +91,11 @@ def prepare(workflow_dir: Path, multi_run: bool, name: str = "") -> str | None:
             name_file.write_text(name, encoding="utf-8")
         else:
             name_file.unlink(missing_ok=True)
-    if stored is not None and (info is not None or given is not None):
+        if reasons:
+            # Without run folders the report reads params.json itself; the
+            # next start drops them (no longer pending).
+            params[REASONS_KEY] = reasons
+    if stored is not None and (info is not None or given is not None or had_reasons):
         _write(params_file, params)
     return run_id
 

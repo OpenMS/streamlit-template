@@ -22,6 +22,10 @@ DEFAULTS = {
     # or {"class": "module:Class", "configure_page": ..., "run_page": ...,
     # "results_page": ...}. Empty: those of workspace_sync.workflows.
     "workflows": {},
+    # Python scripts the assistant writes (run_script): "local" runs them in
+    # the local app only, "on" online too (they run with the server's rights,
+    # so only where everyone with a token may run code), "off" never.
+    "scripts": "local",
 }
 
 _WORKFLOW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -37,7 +41,15 @@ def agent_settings(settings: dict) -> dict:
     cfg["app_name"] = settings.get("app-name", "")
     cfg["version"] = settings.get("version", "")
     cfg["online"] = bool(settings.get("online_deployment"))
+    if cfg["scripts"] not in ("local", "on", "off"):
+        cfg["scripts"] = "local"
     return cfg
+
+
+def scripts_allowed(cfg: dict) -> bool:
+    """Whether the assistant may run Python scripts of its own here."""
+    mode = cfg.get("scripts", "local")
+    return mode == "on" or (mode == "local" and not cfg.get("online"))
 
 
 def _workflow_entry(entry) -> dict:

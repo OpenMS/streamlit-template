@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from . import reasons
+
 REPORT_NAME = "processing-report"
 
 _VERSION = re.compile(r'<ITEM\s+name="version"\s+value="([^"]*)"')
@@ -251,6 +253,7 @@ def build_report(
     env = progress.get("environment") or {}
     labels = setting_labels or {}
     settings = {labels.get(k, k): v for k, v in _settings(params or {}).items()}
+    why, why_by, chosen = reasons.for_report(params, labels)
     run = run or {}
     return {
         "title": f"Processing report: {run.get('name') or workflow or app_name}",
@@ -270,12 +273,15 @@ def build_report(
             "question": run.get("question", ""),
             "summary": run.get("summary", ""),
             "by_assistant": run.get("by") == "assistant",
+            "why": why,
+            "why_by": why_by,
         },
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "started": _fmt_time(progress.get("started")),
         "environment": env,
         "software": [{"name": k, "version": v} for k, v in software.items()],
         "settings": settings,
+        "setting_reasons": chosen,
         "inputs": [{"name": n, "calls": inputs[n], "notes": notes.get(n, [])} for n in order],
         "steps": steps,
     }
@@ -414,6 +420,8 @@ def _summary_lines(report: dict) -> List[List[str]]:
         rows.append(["Done by", "the AI assistant, step by step (each step says why)"])
     if run.get("question"):
         rows.append(["Question", run["question"]])
+    if run.get("why"):
+        rows.append([f"Why ({_who(run.get('why_by'))})", run["why"]])
     if run.get("follows"):
         rows.append(["Settings from", run["follows"] + (f" ({run['follow_note']})" if run.get("follow_note") else "")])
     if run.get("reused"):
@@ -428,6 +436,14 @@ def _summary_lines(report: dict) -> List[List[str]]:
         rows.append(["Python", env["python"]])
     rows.append(["Report written", report["generated"]])
     return [r for r in rows if r[1]]
+
+
+def _who(by: str) -> str:
+    return "the AI assistant" if by == "assistant" else (by or "as given")
+
+
+def _chosen_title(report: dict) -> str:
+    return f"Settings {_who(report['run'].get('why_by') or 'assistant')} chose"
 
 
 def _call_text(call: dict) -> str:
@@ -455,6 +471,10 @@ def to_markdown(report: dict) -> str:
     if report["settings"]:
         md += ["## Settings", ""]
         md += _table(["Setting", "Value"], [[k, v] for k, v in report["settings"].items()])
+        md.append("")
+    if report.get("setting_reasons"):
+        md += [f"## {_chosen_title(report)}", ""]
+        md += _table(["Setting", "Value", "Why"], report["setting_reasons"])
         md.append("")
 
     md += ["## Input files", "",
@@ -547,6 +567,9 @@ def to_pdf(report: dict) -> Optional[bytes]:
         if report["settings"]:
             story += [Paragraph("Settings", styles["Heading2"]),
                       table(["Setting", "Value"], [[k, v] for k, v in report["settings"].items()], [0.4, 0.6])]
+        if report.get("setting_reasons"):
+            story += [Paragraph(escape(_chosen_title(report)), styles["Heading2"]),
+                      table(["Setting", "Value", "Why"], report["setting_reasons"], [0.3, 0.2, 0.5])]
         story += [Paragraph("Input files", styles["Heading2"]),
                   p("Every tool that worked on each input file, in order. A tool call that took several "
                     "files at once is listed under each of them. The parameters of each call are listed "

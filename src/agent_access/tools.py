@@ -23,7 +23,11 @@ import shutil
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlencode
 
+from src.workflow import annotations as notes_store
+from src.workflow import reasons as reasons_mod
+
 from . import activity, analysis, describe, look, runner, show
+from .config import scripts_allowed
 
 logger = logging.getLogger("agent-access")
 
@@ -56,6 +60,15 @@ WORKFLOW = {"type": "string", "description": "The workflow, as get_app_info list
 RUN_ID = {"type": "string", "description": "A run from list_runs. Default: the newest finished run."}
 KEY = {"type": "string", "description": "The input, as describe_workflow lists it (e.g. mzML-files)."}
 ANALYSIS = {"type": "string", "description": "An analysis from begin_analysis or list_analyses."}
+WHY = {"type": "string", "description": "Why, in a sentence the person understands. "
+       "Kept in the run's processing report."}
+SETTING_REASONS = {"type": "object", "additionalProperties": {"type": "string"},
+                   "description": "Setting -> why you chose its value (kept in the processing "
+                   "report beside the setting)."}
+ITEM = {"type": "object", "description":
+        "An annotation: kind label|note (x, y, text), vline (x), hline (y), range (x, x1), "
+        "box (x, y, x1, y1) or view (text only: a note on the whole view); optional "
+        "text, color, id (to replace an item)."}
 
 READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
 WRITES = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}
@@ -117,7 +130,8 @@ DEFINITIONS = [
      "first. Values are checked against the parameter's type and allowed values.",
      _schema({"workflow": WORKFLOW,
               "settings": {"type": "object", "description": "Setting -> value."},
-              "preset": {"type": "string", "description": "A preset from describe_workflow."}},
+              "preset": {"type": "string", "description": "A preset from describe_workflow."},
+              "setting_reasons": SETTING_REASONS},
              ("workflow",)), WRITES),
     ("start_run", "Start a run",
      "Start the workflow with the chosen input files, as the Run page does. `inputs` maps "
@@ -128,7 +142,8 @@ DEFINITIONS = [
               "inputs": {"type": "object", "description": "Input -> list of file names.",
                          "additionalProperties": {"type": "array", "items": {"type": "string"}}},
               "settings": {"type": "object"}, "preset": {"type": "string"},
-              "name": {"type": "string", "description": "A name for the run."}},
+              "name": {"type": "string", "description": "A name for the run."},
+              "why": WHY, "setting_reasons": SETTING_REASONS},
              ("workflow",)),
      {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False,
       "openWorldHint": False}),
@@ -250,6 +265,21 @@ DEFINITIONS = [
               "wait": {"type": "number", "default": 60, "minimum": 0, "maximum": 600}},
              ("analysis", "tool", "outputs")),
      {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}),
+    ("run_script", "Run a Python script",
+     "Run a Python script you wrote as a step of an analysis, for processing no OpenMS tool "
+     "offers; use pyOpenMS to read and write MS files. The script gets one argument, a JSON "
+     "file {\"inputs\": {key: [paths]}, \"outputs\": {key: [paths]}} with the files of "
+     "`inputs` (paths relative to the analysis's results or the workspace) and `outputs` "
+     "(file names in the analysis's results), and runs in the results folder. It must write "
+     "every output. Its code is kept with the analysis and named in the processing report "
+     "with `why`. Waits up to `wait` seconds; follow a longer one with get_step.",
+     _schema({"analysis": ANALYSIS, "code": {"type": "string", "description": "The Python script."},
+              "name": {"type": "string", "description": "A file name for it, e.g. tic_per_run.py."},
+              "inputs": {"type": "object"}, "outputs": {"type": "object"},
+              "why": {"type": "string"},
+              "wait": {"type": "number", "default": 60, "minimum": 0, "maximum": 600}},
+             ("analysis", "code", "outputs")),
+     {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}),
     ("get_step", "Follow a step",
      "The outcome of a step of an analysis: whether it worked, the files it wrote and the end "
      "of its log. Waits up to `wait` seconds while it runs.",
@@ -286,6 +316,34 @@ DEFINITIONS = [
      "Mark an analysis done, with a summary of what it found (kept in its report).",
      _schema({"analysis": ANALYSIS, "summary": {"type": "string"},
               "failed": {"type": "boolean", "default": False}}, ("analysis",)), WRITES),
+    ("list_annotations", "List annotations",
+     "What the person (or you) marked on the views of the Results pages: each item with the "
+     "scope and key it belongs to. scope is [dataset, component, Insight view type] (e.g. "
+     "[\"run-1\", \"spectrum\", \"LinePlot\"]); key names the data shown "
+     "(\"<filter>-<value>\", e.g. \"scan-12\", or \"all\").",
+     _schema({"dataset": {"type": "string", "description": "Only this dataset (a run)."}}),
+     READ_ONLY),
+    ("annotate", "Annotate a view",
+     "Add, replace or remove annotations on a view, by the scope and key list_annotations "
+     "shows (a view that has none yet: [dataset, component from list_result_views, its "
+     "Insight type] and the key of the data it shows). The person sees them in the app and "
+     "they are kept with the workspace. Say what you marked and why.",
+     _schema({"scope": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+              "key": {"type": "string", "description": "Which data: \"scan-12\", \"all\"."},
+              "add": {"type": "array", "items": ITEM},
+              "remove": {"type": "array", "items": {"type": "string"},
+                         "description": "Ids of items to remove."}},
+             ("scope", "key")), WRITES),
+    ("list_notes", "List notes",
+     "The notes left on input and result files and on datasets (runs), by the person or you.",
+     _schema({}), READ_ONLY),
+    ("add_note", "Leave a note",
+     "Leave a note on a file (its path in the workspace, as list_files or list_results show "
+     "it) or a dataset (a run id), or remove one by its id. Kept with the workspace.",
+     _schema({"file": {"type": "string"}, "dataset": {"type": "string"},
+              "text": {"type": "string"}, "remove": {"type": "string",
+                                                     "description": "A note id to remove."}}),
+     WRITES),
 ]
 
 
@@ -347,7 +405,25 @@ class Tools:
             "Discuss what you found with the person in your chat; show_analysis opens the "
             "figures and tables that matter in their app, and show_in_app a workflow's own "
             "Results views. finish_analysis records your summary. Add input files with "
-            "upload_file or import_from_link."
+            "upload_file or import_from_link.\n\n"
+            "Tell the person, before you run anything, what you run and why, and which "
+            "parameters you chose and why; pass the same reasons to the tools (`why` of "
+            "run_tool and start_run, `setting_reasons` of update_settings and start_run), so "
+            "the processing report keeps them beside each step and setting. Work through "
+            "these tools rather than around them: what you do then leaves a trace, is saved "
+            "with the workspace and can be shared with others as it is.\n\n"
+            "Mark what you find where the person looks: annotate puts labels, lines, ranges "
+            "and notes on a view of the Results pages (list_annotations shows what is "
+            "marked, and where), add_note leaves a note on a file or a run. Change what the "
+            "person sees only when you show them something: show_in_app and show_analysis "
+            "open it in their app.\n\n"
+            "Files: list_files lists the input files, list_results and read_result a run's "
+            "results (mzML, featureXML, idXML, consensusXML, tables). For processing no "
+            "OpenMS tool offers, write a Python script that uses pyOpenMS (import pyopenms; "
+            "MSExperiment, MzMLFile, FeatureMap, FeatureXMLFile, IdXMLFile, ConsensusMap and "
+            "their get_df() for tables) and run it with run_script as a step of an analysis, "
+            "so it is recorded like any OpenMS tool, its code kept with the analysis; prefer "
+            "OpenMS tools and pyOpenMS over reimplementing what they do."
         )
 
     def definitions(self) -> list[dict]:
@@ -745,22 +821,26 @@ class Tools:
             ext.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
         return {"deleted": filename, "key": key}
 
-    def _update_settings(self, workflow, settings=None, preset=None) -> dict:
+    def _update_settings(self, workflow, settings=None, preset=None,
+                         setting_reasons=None) -> dict:
         workflow, entry, workflow_dir = self._workflow(workflow)
         if runner.status(self.workspace, workflow, self.online)["running"]:
             raise ToolError(f"{workflow} is running; change its settings after it ends.")
         self._ensure_described(entry, workflow_dir)
         params, changed = self._apply_settings(workflow, workflow_dir,
                                                describe.read_params(workflow_dir), settings, preset)
+        params = self._with_reasons(params, None, setting_reasons)
         describe.write_params(workflow_dir, params)
         return {"changed": changed,
                 "note": "The configure page shows these after it is reloaded."}
 
-    def _start_run(self, workflow, inputs=None, settings=None, preset=None, name="") -> dict:
+    def _start_run(self, workflow, inputs=None, settings=None, preset=None, name="",
+                   why=None, setting_reasons=None) -> dict:
         workflow, entry, workflow_dir = self._workflow(workflow)
         self._ensure_described(entry, workflow_dir)
         params = describe.read_params(workflow_dir)
         params, _ = self._apply_settings(workflow, workflow_dir, params, settings, preset)
+        params = self._with_reasons(params, why, setting_reasons)
         keys = self._input_keys(entry, workflow_dir, params)
         if inputs is not None:
             if not isinstance(inputs, dict):
@@ -786,6 +866,93 @@ class Tools:
                              name[:100], self.online, self._multi_run(entry))
         state["link"] = self._page_link(entry["run_page"])
         return state
+
+    @staticmethod
+    def _with_reasons(params: dict, why, setting_reasons) -> dict:
+        if why is not None and not isinstance(why, str):
+            raise ToolError("why must be text.")
+        if setting_reasons is not None and (
+                not isinstance(setting_reasons, dict)
+                or not all(isinstance(v, str) for v in setting_reasons.values())):
+            raise ToolError("setting_reasons must map a setting to a reason (text).")
+        if not why and not setting_reasons:
+            return params
+        return reasons_mod.record(params, why, setting_reasons)
+
+    # -- annotations and notes ---------------------------------------------------
+
+    def _list_annotations(self, dataset=None) -> dict:
+        if dataset is not None and not isinstance(dataset, str):
+            raise ToolError("dataset must be text.")
+        items = notes_store.view_annotations(self.workspace, dataset)
+        return {"annotations": items[:MAX_LISTED], "count": len(items),
+                "views_annotatable": notes_store.supported()}
+
+    def _annotate(self, scope, key, add=None, remove=None) -> dict:
+        if not notes_store.supported():
+            raise ToolError("This app's views cannot be annotated yet (its openms-insight "
+                            "is too old). Leave a note with add_note instead.")
+        if (not isinstance(scope, list) or not scope
+                or not all(isinstance(p, str) and p.strip() for p in scope)):
+            raise ToolError("scope must be a list of names, as list_annotations shows it.")
+        if not isinstance(key, str) or not key.strip():
+            raise ToolError("key must name the data the view shows, e.g. \"all\".")
+        ops = []
+        for item in add or []:
+            if not isinstance(item, dict):
+                raise ToolError("Each item to add must be an object.")
+            ops.append({"op": "put", "item": item})
+        for item_id in remove or []:
+            if not isinstance(item_id, str):
+                raise ToolError("remove lists item ids.")
+            ops.append({"op": "remove", "id": item_id})
+        if not ops:
+            raise ToolError("Nothing to do: pass items in `add` or ids in `remove`.")
+        store = notes_store.store(self.workspace)
+        before = {i["id"] for i in store.load(scope, key)["items"]}
+        doc = store.apply(scope, key, ops, "assistant")
+        after = {i["id"] for i in doc["items"]}
+        puts = [o["item"] for o in ops if o["op"] == "put"]
+        kept = len(after - before) + len({i.get("id") for i in puts if i.get("id")} & after & before)
+        result = {"scope": scope, "key": key, "items": doc["items"],
+                  "added": sorted(after - before), "removed": sorted(before - after)}
+        if kept < len(puts):
+            result["note"] = (f"{len(puts) - kept} item(s) were not kept: each needs a kind and "
+                              "its coordinates (label, note: x and y; vline: x; hline: y; "
+                              "range: x and x1; box: x, y, x1, y1; view: text).")
+        return result
+
+    def _list_notes(self) -> dict:
+        return {"notes": notes_store.all_file_notes(self.workspace)}
+
+    def _add_note(self, file=None, dataset=None, text="", remove=None) -> dict:
+        if bool(file) == bool(dataset):
+            raise ToolError("Give either `file` (a path in the workspace) or `dataset`.")
+        if dataset is not None:
+            if not isinstance(dataset, str):
+                raise ToolError("dataset must be text.")
+            key = notes_store.dataset_key(dataset)
+            target = {"dataset": dataset}
+        else:
+            if not isinstance(file, str):
+                raise ToolError("file must be a path in the workspace.")
+            path = Path(self.workspace, file)
+            try:
+                path.resolve().relative_to(Path(self.workspace).resolve())
+            except ValueError as e:
+                raise ToolError("file must be a path inside the workspace.") from e
+            if not path.exists():
+                raise ToolError(f"No file {file!r} in the workspace.")
+            key = notes_store.file_key(self.workspace, path)
+            target = {"file": key}
+        if remove:
+            if not notes_store.remove_note(self.workspace, key, str(remove)):
+                raise ToolError(f"No note {remove!r} there.")
+            return {**target, "removed": remove, "notes": notes_store.notes(self.workspace, key)}
+        if not isinstance(text, str) or not text.strip():
+            raise ToolError("text must say something.")
+        note = notes_store.add_note(self.workspace, key, text, author="assistant")
+        return {**target, "note": note}
 
     def _get_run_status(self, workflow) -> dict:
         workflow, entry, _ = self._workflow(workflow)
@@ -1055,6 +1222,15 @@ class Tools:
 
     def _describe_tool(self, tool, include_advanced=False) -> dict:
         return analysis.describe_tool(self.workspace, tool, bool(include_advanced))
+
+    def _run_script(self, analysis, code, outputs, inputs=None, name="", why="", wait=60) -> dict:
+        if not scripts_allowed(self.cfg):
+            raise ToolError("This app does not run scripts of an assistant"
+                            + (" online" if self.online else "") + " (agent_access.scripts in "
+                            "settings.json). Use OpenMS tools with run_tool.")
+        step = analysis_mod().script_step(self.workspace, analysis, code, inputs, outputs, why, name)
+        number = analysis_mod().submit(self.workspace, analysis, step, self.app_root)
+        return analysis_mod().step_result(self.workspace, analysis, number, wait)
 
     def _run_tool(self, analysis, tool, outputs, inputs=None, params=None, why="", wait=60) -> dict:
         step = analysis_mod().tool_step(self.workspace, analysis, tool, inputs or {}, outputs, params, why)

@@ -20,8 +20,12 @@ show the person on the **Assistant analyses** page (``analysis_view.py``).
 
 A tool runs in a process of its own (``python -m src.agent_access.analysis``),
 so a long one outlives the call that asked for it; ``step_result`` follows it.
-Only TOPP tools run: an executable next to the OpenMS tools, whose ``.ini``
-lists every file and parameter passed. Outputs stay in the analysis's results.
+Tools are TOPP tools only: an executable next to the OpenMS tools, whose
+``.ini`` lists every file and parameter passed. For processing no tool offers,
+a script step (``script_step``) runs a Python script the assistant wrote
+(pyOpenMS as its glue) with the app's interpreter; its code is kept in the
+analysis's ``scripts/`` and named in the report beside its files and reason.
+Outputs stay in the analysis's results.
 
 Streamlit-free (``CommandExecutor`` imports Streamlit but needs no session).
 """
@@ -48,6 +52,8 @@ _TOOL = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,80}$")
 _PARAM = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_:.-]{0,200}$")
 _ID = re.compile(r"^[0-9]{8}-[0-9]{6}(-[0-9]+)?$")
 LOG_TAIL = 4000
+MAX_SCRIPT = 200_000
+SCRIPTS = "scripts"
 MAX_TABLE_ROWS = 100_000
 SHOWABLE = {".json": "plot", ".tsv": "table", ".csv": "table", ".parquet": "table", ".pq": "table",
             ".png": "image", ".svg": "image", ".jpg": "image", ".jpeg": "image",
@@ -213,6 +219,31 @@ def tool_step(workspace: Path, analysis: str, tool: str, inputs: dict, outputs: 
             "params": params or {}, "why": str(why or "")[:1000]}
 
 
+def script_step(workspace: Path, analysis: str, code: str, inputs: dict | None, outputs: dict,
+                why: str = "", name: str = "") -> dict:
+    """A Python script the assistant wrote, as a step: it gets its files as
+    ``sys.argv[1]``, a JSON file ``{"inputs": {key: [paths]}, "outputs": {key: [paths]}}``."""
+    if not isinstance(code, str) or not code.strip():
+        raise AnalysisError("code is the Python script to run.")
+    if len(code) > MAX_SCRIPT:
+        raise AnalysisError(f"A script has at most {MAX_SCRIPT} characters.")
+    try:
+        compile(code, name or "script.py", "exec")
+    except SyntaxError as e:
+        raise AnalysisError(f"The script does not compile: line {e.lineno}: {e.msg}") from e
+    if name and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$", str(name)):
+        raise AnalysisError("name is a short file name for the script, e.g. tic_per_run.py.")
+    ins = _paths(workspace, analysis, inputs or {}, input_path, "inputs")
+    outs = _paths(workspace, analysis, outputs, output_path, "outputs")
+    if not outs:
+        raise AnalysisError("Name at least one output file.")
+    name = str(name or "script.py")
+    if not name.endswith(".py"):
+        name += ".py"
+    return {"kind": "python", "tool": name, "code": code, "inputs": ins, "outputs": outs,
+            "params": {}, "why": str(why or "")[:1000]}
+
+
 def is_topp_tool(tool: str) -> bool:
     exe, marker = shutil.which(tool), shutil.which(TOPP_MARKER)
     return bool(exe and marker and Path(exe).resolve().parent == Path(marker).resolve().parent)
@@ -222,7 +253,7 @@ def submit(workspace: Path, analysis: str, step: dict, app_root: Path) -> int:
     """Start a tool step in a process of its own; returns its number."""
     folder = run_dir(workspace, analysis)
     _check_open(workspace, analysis, folder)
-    if not is_topp_tool(step["tool"]):
+    if step.get("kind") != "python" and not is_topp_tool(step["tool"]):
         raise AnalysisError(f"{step['tool']} is not an OpenMS tool installed here.")
     number = _record(folder, step)
     proc = subprocess.Popen(  # noqa: S603 - this module, the app's own interpreter
@@ -413,11 +444,15 @@ def execute(folder: Path, number: int) -> dict:
     before = len((_read_json(Path(folder, "logs", "progress.json")) or {}).get("steps") or [])
     tool = step["tool"]
     logger.log(f"Assistant: {tool}" + (f" ({step['why']})" if step.get("why") else ""), 0)
-    error = _check_tool(pm, tool, step)
     ok = False
-    if not error:
-        ok = executor.run_topp(tool, {**step["inputs"], **step["outputs"]}, custom_params=step["params"])
-        _annotate(executor, before, step)
+    if step.get("kind") == "python":
+        error = ""
+        ok = _run_script(folder, number, step, executor)
+    else:
+        error = _check_tool(pm, tool, step)
+        if not error:
+            ok = executor.run_topp(tool, {**step["inputs"], **step["outputs"]}, custom_params=step["params"])
+            _annotate(executor, before, step)
     shutil.rmtree(executor.pid_dir, ignore_errors=True)
     results = Path(folder, "results").resolve()
     outputs = [Path(p) for paths in step["outputs"].values() for p in paths]
@@ -436,6 +471,42 @@ def execute(folder: Path, number: int) -> dict:
     except OSError:
         pass
     return result
+
+
+def _run_script(folder: Path, number: int, step: dict, executor) -> bool:
+    """Run a script step through ``run_command`` and record it like a tool's."""
+    from src.workflow.processing_report import command_io
+
+    scripts = Path(folder, SCRIPTS)
+    scripts.mkdir(exist_ok=True)
+    script = Path(scripts, f"{number:03d}-{step['tool']}")
+    script.write_text(step["code"], encoding="utf-8")
+    args = Path(scripts, f"{number:03d}-files.json")
+    args.write_text(json.dumps({"inputs": step["inputs"], "outputs": step["outputs"]}, indent=2),
+                    encoding="utf-8")
+    for paths in step["outputs"].values():
+        for path in paths:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import pyopenms  # noqa: F401 - the version the script ran with
+        version = f"Python {sys.version.split()[0]}, pyOpenMS {pyopenms.__version__}"
+    except Exception:  # noqa: BLE001 - a script may not need pyOpenMS
+        version = f"Python {sys.version.split()[0]}"
+    # One command: every input read, every output written (command_io takes
+    # keys beginning with "out" for outputs, whatever the script calls them).
+    io = {"in": [[p for v in step["inputs"].values() for p in v]],
+          "out": [[p for v in step["outputs"].values() for p in v]]}
+    index = executor.progress.start_step(
+        f"Python script by the AI assistant ({step['tool']})", [step["tool"]],
+        provenance={"kind": "python", "program": "Python script by the AI assistant",
+                    "version": version, "by": "assistant", "note": step.get("why") or "",
+                    "params": {"script": f"{SCRIPTS}/{script.name}"},
+                    "io": command_io(io, 1)})
+    try:
+        return executor.run_command([sys.executable, str(script), str(args)], task=(index, 0),
+                                    cwd=str(Path(folder, "results")))
+    finally:
+        executor.progress.end_step(index)
 
 
 def _size(path: Path) -> int:

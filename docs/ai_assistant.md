@@ -41,6 +41,10 @@ summarize the results".
 | Result files | list runs and result files, read tables page by page, download files, read the processing report |
 | Show you | open the configure, run or results page in the app you have open, with a run picked, a view of the Results page (a ready-made one, or one it puts together from the tables and plots it talks about) and a note on what to look at |
 | Hand over | give you a link that opens the workspace on the configure, run or results page |
+| Analyse further | start an analysis of its own on a run's files: run OpenMS tools one step at a time, or a Python script (pyOpenMS recommended) kept with the analysis, save its tables and figures and show them to you |
+| Annotate | add labels, lines, ranges and boxes to plots, the same annotations you make with a right click in full screen, saved with the workspace |
+| Notes | leave notes on input files, runs and results, which you see beside them |
+| Explain | say for every run, tool and script why it runs it and, for each setting it chooses, why; the reasons go into the processing report |
 
 ## Follow along
 
@@ -60,6 +64,14 @@ page like one you start yourself, and its processing report records the files,
 tools and settings of that run as for any other run. Settings it changes show
 on the configure page once you reload it.
 
+The processing report of a run the assistant started, or of a step of its own
+analysis, says why it ran it and lists **Settings the AI assistant chose**,
+each with the assistant's reason. A reason stays in the report only while the
+setting keeps the value it was given for: change the setting yourself and the
+report no longer gives the assistant's reason for it. A script the assistant
+ran is kept in the analysis folder (`scripts/`) and named in the report, so
+anyone who opens the workspace can read exactly what ran.
+
 ## Limits
 
 An assistant works only inside the workspace it is connected to. It can
@@ -72,6 +84,10 @@ Looking at the tables and plots needs a Results page built from components (see
 below); for other workflows the assistant reads the result files. Without an
 image engine on the server it sees at most 60 points per plot axis and the
 first rows of a table, so for exact numbers it reads the result files.
+
+Scripts of the assistant run only in the app on your computer, with your
+rights; online they are off, so it uses the OpenMS tools there instead
+(`scripts` below).
 
 ## For app developers
 
@@ -92,6 +108,7 @@ serves the same tools over stdio.
     "max_upload_mb": 64,
     "max_import_gb": 20,
     "public_url": "",
+    "scripts": "local",
     "workflows": {
         "topp-workflow": {
             "class": "src.Workflow:Workflow",
@@ -123,5 +140,10 @@ serves the same tools over stdio.
   only a browser draws (Insight components) are named with a pointer to the
   run's files. Plots come as pictures where plotly can write images (kaleido
   installed), else as their data.
+- `scripts`: `"local"` (default) lets an assistant run Python scripts as
+  steps of its analyses only in the local app, `"on"` online too (they run
+  with the server's rights in the workspace), `"off"` never.
+- Annotations and notes live in the workspace (`src/workflow/annotations.py`,
+  `notes_ui.py`), so a saved or shared workspace file carries them.
 - Tokens are stored hashed with the sync tokens, as `kind: agent`, and open
   only `/sync/mcp` and result downloads.

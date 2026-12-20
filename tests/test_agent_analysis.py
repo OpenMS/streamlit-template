@@ -198,3 +198,55 @@ def test_a_figure_from_several_files_is_traced_to_each(tools_on_path, workspace)
     report = report_for(Path(workspace, analysis.ROOT), aid)
     assert sorted(i["name"] for i in report["inputs"]) == ["a.mzML", "b.mzML"]
     assert all([c["tool"] for c in i["calls"]] == ["Figure by the AI assistant"] for i in report["inputs"])
+
+
+SCRIPT = textwrap.dedent('''\
+    import json, sys
+    files = json.load(open(sys.argv[1]))
+    text = open(files["inputs"]["mzml"][0]).read()
+    open(files["outputs"]["table"][0], "w").write("chars\\n%d\\n" % len(text))
+    print("counted")
+''')
+
+
+def test_a_script_of_the_assistant_is_a_recorded_step(tools_on_path, workspace):
+    tools = _tools(workspace)
+    aid = tools.call("begin_analysis", {"name": "Script"})["analysis"]
+    step = tools.call("run_script", {
+        "analysis": aid, "code": SCRIPT, "name": "count_chars",
+        "inputs": {"mzml": f"{WF}/input-files/mzML-files/a.mzML"},
+        "outputs": {"table": "chars.tsv"}, "why": "No tool counts characters", "wait": 60})
+    assert step["ok"], step
+    assert step["written"] == [{"file": "chars.tsv", "size": 8}]
+    assert "counted" in step["log"]
+    folder = analysis.run_dir(workspace, aid)
+    (kept,) = Path(folder, analysis.SCRIPTS).glob("*-count_chars.py")
+    assert kept.read_text() == SCRIPT
+
+    report = report_for(Path(workspace, analysis.ROOT), aid)
+    (call,) = report["inputs"][0]["calls"]
+    assert call["tool"].startswith("Python script by the AI assistant")
+    md = to_markdown(report)
+    assert "The AI assistant: No tool counts characters" in md
+    assert f"scripts/{kept.name}" in md
+
+    # A script that fails, or does not write its outputs, is reported as such
+    failed = tools.call("run_script", {"analysis": aid, "code": "raise SystemExit(3)",
+                                       "outputs": {"out": "none.tsv"}, "wait": 60})
+    assert not failed["ok"]
+    with pytest.raises(ToolError, match="does not compile"):
+        tools.call("run_script", {"analysis": aid, "code": "def (", "outputs": {"out": "x.tsv"}})
+    with pytest.raises(ToolError, match="No file"):
+        tools.call("run_script", {"analysis": aid, "code": "pass", "inputs": {"x": "missing.mzML"},
+                                  "outputs": {"out": "x.tsv"}})
+
+
+def test_scripts_follow_the_setting(workspace):
+    online = Tools(Path.cwd(), workspace, agent_settings({**SETTINGS, "online_deployment": True}))
+    aid = online.call("begin_analysis", {"name": "Online"})["analysis"]
+    with pytest.raises(ToolError, match="does not run scripts"):
+        online.call("run_script", {"analysis": aid, "code": "pass", "outputs": {"out": "x.tsv"}})
+    off = Tools(Path.cwd(), workspace, agent_settings(
+        {**SETTINGS, "agent_access": {**SETTINGS["agent_access"], "scripts": "off"}}))
+    with pytest.raises(ToolError, match="does not run scripts"):
+        off.call("run_script", {"analysis": aid, "code": "pass", "outputs": {"out": "x.tsv"}})
