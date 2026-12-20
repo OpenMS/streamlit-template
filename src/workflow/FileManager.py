@@ -12,6 +12,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import List, Union
 
+from src.workflow.annotations import cache_hook as _annotations_of_dataset
 from src.workflow.linked_folders import own_folder, remove_folder
 
 # Tables of the result index: one row per dataset, one column per result.
@@ -190,8 +191,9 @@ class FileManager:
     # app builds from stored results (viewer caches, for example), deleted
     # with them: ``remove_results`` passes the dataset, ``clear_cache`` None
     # (the folder of every dataset). An app appends to it where it defines
-    # those caches: ``FileManager.cache_dir_hooks.append(my_dirs)``.
-    cache_dir_hooks: list = []
+    # those caches: ``FileManager.cache_dir_hooks.append(my_dirs)``. The
+    # annotations users and assistants made on a dataset's views go with it.
+    cache_dir_hooks: list = [_annotations_of_dataset]
 
     def extra_cache_dirs(self, dataset_id: str = None) -> List[Path]:
         """

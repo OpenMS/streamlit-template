@@ -49,6 +49,7 @@ run picked on another page).
 from __future__ import annotations
 
 import contextlib
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
@@ -56,6 +57,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 import streamlit as st
 
 from src.layout_manager.layout import MAX_EXPERIMENTS, load_layout, resolve_layout
+from src.workflow.annotations import annotating
 from src.layout_manager.ui import (
     _picked,
     _selection_key,
@@ -92,7 +94,10 @@ class DatasetKind:
     view with each experiment's dataset, selection and zoom; ``not_kept`` names
     selections neither a link nor 📌 stores, such as those a component
     publishes itself whenever it is drawn. ``max_experiments`` 1 makes the kind
-    fill the page alone.
+    fill the page alone. ``annotate`` (on by default) lets every Insight view
+    be labelled and noted with a right-click, kept in the workspace per dataset
+    and component (``src/workflow/annotations.py``); ``notes`` (on) adds 📝
+    beside the selector, notes on the dataset shown.
     ``components``, ``presets`` and ``default_layout`` may also be functions of
     the context, for views that depend on the dataset shown (the views of a
     comparison of labelled samples, say); the first experiment's context
@@ -125,6 +130,8 @@ class DatasetKind:
     view_key: Optional[str] = None
     link: bool = True
     not_kept: Sequence[str] = ()
+    annotate: bool = True
+    notes: bool = True
 
 
 @dataclass
@@ -388,6 +395,9 @@ def _row(spec: ViewerSpec, index: int, datasets: Mapping[str, str], label: str,
         st.selectbox(label, ids, key=widget, format_func=lambda i: datasets.get(i, i), on_change=_changed)
         ctx = resolve(spec, index, datasets)
         _member_controls(spec, ctx)
+        if ctx.kind.notes:
+            from src.workflow.notes_ui import dataset_notes_button
+            dataset_notes_button(ctx.dataset, datasets.get(ctx.dataset, ctx.dataset), f"{widget}_notes")
         if ctx.kind.buttons is not None:
             ctx.kind.buttons(ctx)
         if app_buttons and spec.buttons is not None:
@@ -428,6 +438,16 @@ def _one_rerun():
     except ImportError:
         return contextlib.nullcontext()
     return defer_reruns()
+
+
+def _annotating(ctx: ViewerContext):
+    """The annotation block of one experiment: every Insight view drawn in it
+    can be labelled and noted (right-click on a plot), kept in the workspace's
+    ``annotations/<dataset>/`` so a shared or saved workspace shows the same."""
+    workspace = st.session_state.get("workspace")
+    if not ctx.kind.annotate or workspace is None:
+        return nullcontext()
+    return annotating(workspace, [ctx.dataset])
 
 
 def show_viewer(spec: ViewerSpec) -> List[ViewerContext]:
@@ -500,16 +520,17 @@ def _show_viewer(spec: ViewerSpec) -> List[ViewerContext]:
             rows = _default_rows(ctx) or rows
         if ctx.kind.rows is not None:
             rows = ctx.kind.rows(ctx, rows, saved)
-        if ctx.kind.render is not None:
-            ctx.kind.render(ctx, rows)
-        else:
-            k = ctx.kind
-            render_layout(
-                rows, k.renderers(ctx) if k.renderers else {}, k.labels, components=_of(k.components, ctx),
-                available=k.available(ctx) if k.available else None, analyses=k.analyses,
-                on_missing=lambda missing, name, c=ctx: c.request_analysis(missing, name),
-                key=f"{spec.key}_{index}", dataset_label=k.dataset_label,
-            )
+        with _annotating(ctx):
+            if ctx.kind.render is not None:
+                ctx.kind.render(ctx, rows)
+            else:
+                k = ctx.kind
+                render_layout(
+                    rows, k.renderers(ctx) if k.renderers else {}, k.labels, components=_of(k.components, ctx),
+                    available=k.available(ctx) if k.available else None, analyses=k.analyses,
+                    on_missing=lambda missing, name, c=ctx: c.request_analysis(missing, name),
+                    key=f"{spec.key}_{index}", dataset_label=k.dataset_label,
+                )
         return ctx
 
     if side_by_side and len(layout) == 2:

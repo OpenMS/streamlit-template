@@ -1097,6 +1097,11 @@ def render_sidebar(page: str = "") -> None:
                             st.query_params.workspace = "default"
                             st.rerun()
 
+            # Save this workspace as one file, or open a saved one
+            if st.session_state.settings.get("workspace_file", {}).get("enabled", True):
+                from src.common.workspace_file_ui import render_workspace_file_sidebar
+                render_workspace_file_sidebar()
+
             # Imported only when enabled: most apps never use workspace sync.
             if st.session_state.settings.get("workspace_sync", {}).get("enabled"):
                 from src.common.workspace_sync import render_sync_sidebar
