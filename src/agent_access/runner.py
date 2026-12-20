@@ -9,7 +9,7 @@ the same processing report.
 """
 
 import os
-import shutil
+from contextlib import contextmanager
 import signal
 from pathlib import Path
 
@@ -61,16 +61,25 @@ def _local_running(workflow_dir: Path) -> bool:
     pid_dir = Path(workflow_dir, "pids")
     if not pid_dir.is_dir():
         return False
-    alive = False
-    for pid_file in pid_dir.iterdir():
-        try:
-            os.kill(int(pid_file.name), 0)
-            alive = True
-        except (ValueError, ProcessLookupError):
-            pid_file.unlink(missing_ok=True)
-        except PermissionError:
-            alive = True
-    return alive
+    # Removes only the markers of processes that have exited.
+    from src.workflow.process_state import local_workflow_running
+    return local_workflow_running(pid_dir)
+
+
+@contextmanager
+def _execution_lock(workflow_dir: Path):
+    """The lock the Run and Stop buttons take, so a start or stop by the
+    assistant never interleaves with one from the page."""
+    from src.workflow.file_lock import file_lock
+    acquired = False
+    try:
+        with file_lock(Path(workflow_dir, ".locks", "execution.lock"), blocking=False):
+            acquired = True
+            yield
+    except BlockingIOError as e:
+        if acquired:
+            raise
+        raise RunError("The workflow is being started or stopped right now; try again in a moment.") from e
 
 
 def _outcome(workflow_dir: Path) -> str:
@@ -137,21 +146,34 @@ def start(app_root: Path, workspace: Path, workflow: str, target: str, params: d
         except (ValueError, RuntimeError) as e:
             raise RunError(str(e)) from e
 
-    if _local_running(workflow_dir):
-        raise RunError(f"{workflow} is already running. Wait for it to end, or stop it with stop_run.")
-    # The same start as the Run button's (src/workflow/start.py): the run
-    # folder, the run it follows, the workflow process; the processing report
-    # then records the run as it records any other.
-    from src.workflow.start import launch_local, prepare
-    describe.write_params(workflow_dir, params)
-    module, _, cls = target.partition(":")
-    run_id = prepare(workflow_dir, multi_run, name)
-    # Its own session, and no stdout: over stdio, stdout is the protocol
-    # stream, and the run outlives the assistant's connection.
-    proc = launch_local(workflow_dir, cls, module, run_id,
-                        app_root=str(Path(app_root).resolve()), detach=True)
-    if proc is not None:
-        _children.append(proc)
+    with _execution_lock(workflow_dir):
+        if _local_running(workflow_dir):
+            raise RunError(f"{workflow} is already running. Wait for it to end, or stop it with stop_run.")
+        from src.workflow.input_check import clash_message, selection_clashes
+        clashes = selection_clashes(workflow_dir, params)
+        if clashes:
+            raise RunError(" ".join(clash_message(groups) for groups in clashes.values()))
+        # The same start as the Run button's (src/workflow/start.py): the run
+        # folder, the run it follows, the workflow process; the processing
+        # report then records the run as it records any other.
+        from src.workflow.start import launch_local, pending_params, prepare, restore_pending
+        describe.write_params(workflow_dir, params)
+        module, _, cls = target.partition(":")
+        saved = pending_params(workflow_dir)
+        run_id = prepare(workflow_dir, multi_run, name)
+        # Its own session, and no stdout: over stdio, stdout is the protocol
+        # stream, and the run outlives the assistant's connection.
+        try:
+            proc = launch_local(workflow_dir, cls, module, run_id,
+                                app_root=str(Path(app_root).resolve()), detach=True)
+        except OSError as e:
+            if multi_run and run_id:
+                from src.workflow.RunManager import FAILED
+                _runs(workflow_dir).finish(run_id, FAILED)
+            restore_pending(workflow_dir, saved)
+            raise RunError(f"The workflow could not be started: {e}") from e
+        if proc is not None:
+            _children.append(proc)
     return status(workspace, workflow, online)
 
 
@@ -164,16 +186,21 @@ def stop(workspace: Path, workflow: str, online: bool, multi_run: bool) -> dict:
         from src.sync import runs
         runs.stop(qm, workspace, workflow)
         return status(workspace, workflow, online)
+    from src.workflow.process_state import pid_markers, signal_owned_process
     pid_dir = Path(workflow_dir, "pids")
     stopped = False
-    if pid_dir.is_dir():
-        for pid_file in pid_dir.iterdir():
+    with _execution_lock(workflow_dir):
+        try:
+            markers = pid_markers(pid_dir) if pid_dir.is_dir() else []
+        except OSError:
+            markers = []
+        for marker in markers:
+            # Only the process the marker records; the marker of one that
+            # has exited is removed, any other is kept.
             try:
-                os.kill(int(pid_file.name), signal.SIGTERM)
-                stopped = True
-            except (ValueError, ProcessLookupError, PermissionError):
+                stopped = signal_owned_process(marker, signal.SIGTERM) or stopped
+            except PermissionError:
                 pass
-        shutil.rmtree(pid_dir, ignore_errors=True)
     if stopped:
         from src.workflow.Logger import Logger
         Logger(workflow_dir).log("WORKFLOW CANCELLED")

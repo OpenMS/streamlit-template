@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -150,14 +151,19 @@ def input_path(workspace: Path, analysis: str, value) -> Path:
     """A file a step reads: in the analysis's results, or anywhere in the workspace."""
     if not isinstance(value, str) or not value or "\x00" in value:
         raise AnalysisError(f"Not a file path: {value!r}.")
-    workspace = Path(workspace).resolve()
-    results = results_dir(workspace, analysis).resolve()
+    workspace = Path(os.path.abspath(workspace))
+    results = Path(os.path.abspath(results_dir(workspace, analysis)))
     candidates = [Path(value)] if Path(value).is_absolute() else [Path(results, value), Path(workspace, value)]
     for path in candidates:
+        # Inside the workspace by its path, not where it resolves to: the files
+        # of a demo workspace are links to the demo, outside on purpose
+        lexical = Path(os.path.abspath(path))
+        inside = lexical.is_relative_to(workspace) and not any(
+            p.startswith(".") for p in lexical.relative_to(workspace).parts)
+        if inside and lexical.exists():
+            return lexical
         resolved = path.resolve()
-        inside = resolved.is_relative_to(workspace) and not any(
-            p.startswith(".") for p in resolved.relative_to(workspace).parts)
-        if (inside or resolved in _external(workspace)) and resolved.exists():
+        if resolved in _external(workspace) and resolved.exists():
             return resolved
     raise AnalysisError(f"No file {value!r} in this analysis or the workspace (paths are relative "
                         "to the analysis's results, or to the workspace).")
@@ -445,14 +451,32 @@ def execute(folder: Path, number: int) -> dict:
     tool = step["tool"]
     logger.log(f"Assistant: {tool}" + (f" ({step['why']})" if step.get("why") else ""), 0)
     ok = False
-    if step.get("kind") == "python":
-        error = ""
-        ok = _run_script(folder, number, step, executor)
-    else:
-        error = _check_tool(pm, tool, step)
-        if not error:
-            ok = executor.run_topp(tool, {**step["inputs"], **step["outputs"]}, custom_params=step["params"])
-            _annotate(executor, before, step)
+    limit = _time_limit(step)
+    timed_out = threading.Event()
+    watchdog = None
+    if limit:
+        def _stop():
+            timed_out.set()
+            logger.log(f"The step reached its time limit of {limit // 60} min and was stopped.", 0)
+            executor.stop()
+        watchdog = threading.Timer(limit, _stop)
+        watchdog.daemon = True
+        watchdog.start()
+    try:
+        if step.get("kind") == "python":
+            error = ""
+            ok = _run_script(folder, number, step, executor)
+        else:
+            error = _check_tool(pm, tool, step)
+            if not error:
+                ok = executor.run_topp(tool, {**step["inputs"], **step["outputs"]}, custom_params=step["params"])
+                _annotate(executor, before, step)
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+    if timed_out.is_set():
+        ok = False
+        error = error or f"The step reached the time limit of {limit // 60} min for a step online and was stopped."
     shutil.rmtree(executor.pid_dir, ignore_errors=True)
     results = Path(folder, "results").resolve()
     outputs = [Path(p) for paths in step["outputs"].values() for p in paths]
@@ -460,6 +484,10 @@ def execute(folder: Path, number: int) -> dict:
               "written": [{"file": p.relative_to(results).as_posix(), "size": _size(p)}
                           for p in outputs if p.exists()]}
     missing = [p.relative_to(results).as_posix() for p in outputs if not p.exists()]
+    if missing:
+        # The processing report must not list a step as done that did not
+        # write what it was asked for.
+        _mark_failed(executor, before, f"Missing outputs: {', '.join(missing)}")
     if missing and not error:
         result["missing_outputs"] = missing
     if error:
@@ -513,6 +541,31 @@ def _size(path: Path) -> int:
     if path.is_dir():
         return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
     return path.stat().st_size
+
+
+def _time_limit(step: dict) -> int:
+    """Seconds a step may run online, by its input files as a queued run's
+    limit is (src/workflow/job_timeout.py); 0 in the local app."""
+    from src.workflow.settings_io import load_settings
+    settings = load_settings()
+    if not settings.get("online_deployment"):
+        return 0
+    from src.workflow.job_timeout import job_timeout
+    n_inputs = sum(len(paths) for paths in (step.get("inputs") or {}).values())
+    return job_timeout(n_inputs, settings.get("queue_settings", {}))
+
+
+def _mark_failed(executor, before: int, note: str) -> None:
+    """Mark the files of the steps recorded since ``before`` failed."""
+    from src.workflow.progress import FAILED as STEP_FAILED
+
+    def change(state):
+        for entry in state["steps"][before:]:
+            for f in entry.get("files") or []:
+                if f.get("status") != STEP_FAILED:
+                    f["status"] = STEP_FAILED
+                    f.setdefault("output", []).append(note)
+    executor.progress._update(change)  # pylint: disable=protected-access
 
 
 def _annotate(executor, before: int, step: dict) -> None:

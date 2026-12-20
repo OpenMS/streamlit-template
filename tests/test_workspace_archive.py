@@ -128,3 +128,30 @@ def test_names(tmp_path):
     name = wa.file_name("FLASHApp", "default")
     assert name.endswith(wa.SUFFIX) and name.startswith("FLASHApp-default-")
     assert wa.stem(name).startswith("FLASHApp-default")
+
+
+def test_external_file_lists_can_be_left_out(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "wf" / "input-files" / "mzML").mkdir(parents=True)
+    (ws / "wf" / "input-files" / "mzML" / "external_files.txt").write_text("/etc/hostname\n")
+    (ws / "wf" / "params.json").write_text("{}")
+    saved = tmp_path / "s.zip"
+    wa.pack(ws, saved, "App")
+    info = wa.unpack(saved, tmp_path / "online", app="App", keep_external=False)
+    assert info["external_dropped"] == 1
+    assert not (tmp_path / "online" / "wf" / "input-files" / "mzML" / "external_files.txt").exists()
+    wa.unpack(saved, tmp_path / "local", app="App")
+    assert (tmp_path / "local" / "wf" / "input-files" / "mzML" / "external_files.txt").exists()
+
+
+@pytest.mark.parametrize("manifest", [
+    "x" * (wa.MAX_MANIFEST_BYTES + 10),
+    json.dumps({"app": "App", "schema": "1"}),
+    json.dumps({"app": "App", "schema": True}),
+])
+def test_bad_manifests_are_refused(tmp_path, manifest):
+    path = tmp_path / "bad.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(wa.MANIFEST, manifest)
+    with pytest.raises(wa.ArchiveError):
+        wa.check(path)

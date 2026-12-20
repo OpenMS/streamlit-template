@@ -97,7 +97,9 @@ class DatasetKind:
     fill the page alone. ``annotate`` (on by default) lets every Insight view
     be labelled and noted with a right-click, kept in the workspace per dataset
     and component (``src/workflow/annotations.py``); ``notes`` (on) adds 📝
-    beside the selector, notes on the dataset shown.
+    beside the selector, notes on the dataset shown; ``note_file(ctx)``, for a
+    kind whose datasets are files, names the file instead, so its notes are the
+    file's (the same ones the file lists show).
     ``components``, ``presets`` and ``default_layout`` may also be functions of
     the context, for views that depend on the dataset shown (the views of a
     comparison of labelled samples, say); the first experiment's context
@@ -132,6 +134,7 @@ class DatasetKind:
     not_kept: Sequence[str] = ()
     annotate: bool = True
     notes: bool = True
+    note_file: Optional[Callable[["ViewerContext"], Any]] = None
 
 
 @dataclass
@@ -396,8 +399,11 @@ def _row(spec: ViewerSpec, index: int, datasets: Mapping[str, str], label: str,
         ctx = resolve(spec, index, datasets)
         _member_controls(spec, ctx)
         if ctx.kind.notes:
-            from src.workflow.notes_ui import dataset_notes_button
-            dataset_notes_button(ctx.dataset, datasets.get(ctx.dataset, ctx.dataset), f"{widget}_notes")
+            from src.workflow.notes_ui import dataset_notes_button, file_notes_button
+            if ctx.kind.note_file is not None:
+                file_notes_button(Path(ctx.kind.note_file(ctx)), f"{widget}_notes")
+            else:
+                dataset_notes_button(ctx.dataset, datasets.get(ctx.dataset, ctx.dataset), f"{widget}_notes")
         if ctx.kind.buttons is not None:
             ctx.kind.buttons(ctx)
         if app_buttons and spec.buttons is not None:

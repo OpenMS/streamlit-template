@@ -7,6 +7,7 @@ the file in the same app, on another computer or online, gives the same
 setup, as a new workspace beside the others.
 """
 
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -23,7 +24,15 @@ def _app() -> tuple:
     return settings.get("app-name", "app"), str(settings.get("version", ""))
 
 
+def _discard_packed() -> None:
+    """Remove the file saved earlier in this session (one at a time is kept)."""
+    packed = st.session_state.pop(_PACKED, None)
+    if packed and packed.get("path"):
+        shutil.rmtree(Path(packed["path"]).parent, ignore_errors=True)
+
+
 def _pack() -> None:
+    _discard_packed()
     app, version = _app()
     workspace = Path(st.session_state.workspace)
     folder = Path(tempfile.mkdtemp(prefix="workspace-file-"))
@@ -31,9 +40,19 @@ def _pack() -> None:
     try:
         count = archive.pack(workspace, target, app, version)
     except OSError as err:
-        st.session_state[_PACKED] = {"error": str(err)}
+        shutil.rmtree(folder, ignore_errors=True)
+        st.session_state[_PACKED] = {"error": str(err), "workspace": str(workspace)}
         return
     st.session_state[_PACKED] = {"path": str(target), "files": count, "workspace": str(workspace)}
+
+
+def _forget_settings() -> None:
+    """What switching workspaces in the sidebar does: the widgets of this
+    workspace's settings must not carry their values into the opened one."""
+    from src.common.common import load_params
+
+    for key in load_params().keys():
+        st.session_state.pop(key, None)
 
 
 def _open(upload, allow_foreign: bool) -> None:
@@ -46,17 +65,25 @@ def _open(upload, allow_foreign: bool) -> None:
     else:
         name = archive.free_name(root, archive.stem(upload.name), is_safe_workspace_name)
     try:
-        info = archive.unpack(upload, root / name, app=app, allow_foreign=allow_foreign)
+        info = archive.unpack(
+            upload, root / name, app=app, allow_foreign=allow_foreign,
+            # Online, a saved file must not point the app at paths of the server
+            keep_external=st.session_state.location != "online",
+        )
     except archive.ForeignWorkspace as err:
         st.session_state["_workspace_file_foreign"] = str(err)
         return
     except archive.ArchiveError as err:
         st.session_state["_workspace_file_error"] = str(err)
         return
+    except OSError as err:
+        st.session_state["_workspace_file_error"] = f"The workspace could not be opened: {err}"
+        return
+    _forget_settings()
+    _discard_packed()
     st.session_state.workspace = root / name
     st.session_state["_workspace_file_opened"] = info.get("files", 0)
     st.query_params.workspace = name
-    st.session_state.pop(_PACKED, None)
 
 
 def render_workspace_file_sidebar() -> None:
@@ -78,6 +105,11 @@ def render_workspace_file_sidebar() -> None:
                     icon=":material/download:", use_container_width=True,
                     key="workspace-file-download",
                 )
+            st.button(
+                "Save again", icon=":material/refresh:", on_click=_pack,
+                use_container_width=True, key="workspace-file-save-again",
+                help="Saves the workspace as it is now, with what changed since.",
+            )
         else:
             if packed and packed.get("error"):
                 st.error(f"The workspace could not be saved: {packed['error']}")

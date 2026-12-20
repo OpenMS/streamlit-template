@@ -16,7 +16,8 @@ a file as a new workspace beside the others, after checking it:
 What belongs to the computer and not to the workspace is left out: running
 processes (``pids/``), sync links and tokens, an assistant's activity log and
 link, downloads in progress. A file referenced in place (``external_files.txt``)
-is not copied; the reference travels and works where the same path exists.
+is not copied; the reference travels and works where the same path exists
+(an online app opens the file without it, ``keep_external=False``).
 Links in the workspace (files of a demo workspace) are saved as the files they
 point to. Streamlit-free.
 """
@@ -39,6 +40,8 @@ SCHEMA = 1
 SUFFIX = ".openms-workspace.zip"
 MAX_BYTES = 50 * 1024**3
 MAX_FILES = 200_000
+MAX_MANIFEST_BYTES = 1024**2
+EXTERNAL = "external_files.txt"
 
 # Not part of what a workspace holds, but of the computer it is on
 _SKIP_DIRS = {"pids", "__pycache__", "link-import", ".sync-uploads", ".sync-tokens"}
@@ -124,14 +127,26 @@ def read_manifest(source: Union[str, os.PathLike, IO[bytes]]) -> dict:
 
 def _manifest_of(archive: zipfile.ZipFile) -> dict:
     try:
-        data = json.loads(archive.read(MANIFEST))
+        info = archive.getinfo(MANIFEST)
     except KeyError as err:
         raise ArchiveError("This zip file is not a saved workspace (it has no workspace description).") from err
-    except ValueError as err:
+    try:
+        # Read no more than a description can hold, whatever the file claims
+        with archive.open(info) as handle:
+            raw = handle.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
+            raise ArchiveError("The workspace description in this file is too large.")
+        data = json.loads(raw)
+    except ArchiveError:
+        raise
+    except (ValueError, zipfile.BadZipFile, RuntimeError) as err:
         raise ArchiveError("The workspace description in this file cannot be read.") from err
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ArchiveError("This zip file is not a saved workspace.")
-    if int(data.get("schema", 0)) > SCHEMA:
+    schema = data.get("schema", 0)
+    if isinstance(schema, bool) or not isinstance(schema, int):
+        raise ArchiveError("The workspace description in this file cannot be read.")
+    if schema > SCHEMA:
         raise ArchiveError("This workspace was saved by a newer version of the app. Update the app to open it.")
     return data
 
@@ -179,9 +194,14 @@ def check(source: Union[str, os.PathLike, IO[bytes]], app: Optional[str] = None,
 
 def unpack(source: Union[str, os.PathLike, IO[bytes]], target: Union[str, os.PathLike],
            app: Optional[str] = None, allow_foreign: bool = False,
-           max_bytes: int = MAX_BYTES, max_files: int = MAX_FILES) -> dict:
+           max_bytes: int = MAX_BYTES, max_files: int = MAX_FILES,
+           keep_external: bool = True) -> dict:
     """Open a saved workspace as the new folder ``target`` (which must not
-    exist). Returns what ``check`` returns."""
+    exist). Returns what ``check`` returns.
+
+    ``keep_external=False`` leaves out every ``external_files.txt``: those
+    files name paths on the computer the workspace is opened on, which an
+    online app must not let an uploaded file point at."""
     target = Path(target)
     if target.exists():
         raise ArchiveError(f"A workspace named {target.name!r} exists already.")
@@ -196,6 +216,9 @@ def unpack(source: Union[str, os.PathLike, IO[bytes]], target: Union[str, os.Pat
             for member in archive.infolist():
                 path = _safe_name(member)
                 if path is None or member.filename == MANIFEST:
+                    continue
+                if not keep_external and path.name == EXTERNAL:
+                    info["external_dropped"] = info.get("external_dropped", 0) + 1
                     continue
                 out = staging.joinpath(*path.parts)
                 if staging.resolve() not in out.resolve().parents:

@@ -25,6 +25,7 @@ small store of this module's own; views then simply offer no annotations.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -234,10 +235,14 @@ def file_key(workspace: os.PathLike | str, path: os.PathLike | str) -> str:
     """The key of a file's notes: its path in the workspace (a file outside,
     referenced in place, by its name)."""
     path = Path(path)
-    try:
-        return path.resolve().relative_to(Path(workspace).resolve()).as_posix()
-    except ValueError:
-        return path.name
+    # By its path first: a demo workspace's files are links to the demo
+    for here, root in ((os.path.abspath(path), os.path.abspath(workspace)),
+                       (path.resolve(), Path(workspace).resolve())):
+        try:
+            return Path(here).relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return path.name
 
 
 def dataset_key(dataset: str) -> str:
@@ -245,9 +250,25 @@ def dataset_key(dataset: str) -> str:
     return f"datasets/{dataset}"
 
 
+def _stored(key: str) -> str:
+    """The file name the notes under ``key`` are kept in: readable, and with a
+    hash of the whole key, so keys that read alike on disk (``a/b`` and
+    ``a_b``, long paths cut short) never share one."""
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return f"{safe_part(key)[:80]}-{digest}"
+
+
+def _notes_lock(workspace):
+    """Held around every write of notes: other processes (an assistant's
+    server, another Streamlit replica) write the same files."""
+    from src.workflow.file_lock import file_lock
+
+    return file_lock(folder(workspace) / ".notes.lock")
+
+
 def notes(workspace: os.PathLike | str, key: str) -> List[dict]:
     """The notes kept under ``key`` (``file_key`` / ``dataset_key``), oldest first."""
-    return store(workspace).load(FILES_SCOPE, key)["items"]
+    return store(workspace).load(FILES_SCOPE, _stored(key))["items"]
 
 
 def add_note(workspace: os.PathLike | str, key: str, text: str, author: str = "user",
@@ -259,13 +280,15 @@ def add_note(workspace: os.PathLike | str, key: str, text: str, author: str = "u
     item = {"kind": "view", "text": text}
     if note_id:
         item["id"] = note_id
-    _remember_path(workspace, key)
-    return store(workspace).put(FILES_SCOPE, key, item, author)
+    with _notes_lock(workspace):
+        _remember_path(workspace, key)
+        return store(workspace).put(FILES_SCOPE, _stored(key), item, author)
 
 
 def remove_note(workspace: os.PathLike | str, key: str, note_id: str) -> bool:
     """Remove one note under ``key``; whether there was one."""
-    return store(workspace).remove(FILES_SCOPE, key, note_id)
+    with _notes_lock(workspace):
+        return store(workspace).remove(FILES_SCOPE, _stored(key), note_id)
 
 
 def file_notes(workspace, path) -> List[dict]:
@@ -296,9 +319,9 @@ def _remember_path(workspace, key: str) -> None:
             paths = {}
         if not isinstance(paths, dict):
             paths = {}
-        if paths.get(safe_part(key)) == key:
+        if paths.get(_stored(key)) == key:
             return
-        paths[safe_part(key)] = key
+        paths[_stored(key)] = key
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

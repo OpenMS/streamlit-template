@@ -73,6 +73,8 @@ FILES = DatasetKind(
     views_path=Path(st.session_state.workspace, "layouts", "raw_data_viewer.json"),
     renderers=lambda ctx: RENDERERS, labels={c["name"]: c["label"] for c in COMPONENTS},
     before=load_file, states=None, view_key="raw_data_viewer_view",
+    # Notes on the shown file are the file's own
+    note_file=lambda ctx: Path(st.session_state.workspace, "mzML-files", ctx.dataset),
     # One file is loaded at a time, so the page shows one experiment
     max_experiments=1, dataset_label="file", target="this page",
     help_text="Order the views, keep some out of the bar, or make your own, then press **Save**.",

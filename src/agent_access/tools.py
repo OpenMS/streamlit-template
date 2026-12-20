@@ -840,7 +840,6 @@ class Tools:
         self._ensure_described(entry, workflow_dir)
         params = describe.read_params(workflow_dir)
         params, _ = self._apply_settings(workflow, workflow_dir, params, settings, preset)
-        params = self._with_reasons(params, why, setting_reasons)
         keys = self._input_keys(entry, workflow_dir, params)
         if inputs is not None:
             if not isinstance(inputs, dict):
@@ -862,6 +861,8 @@ class Tools:
             raise ToolError(f"No files chosen for {', '.join(empty)}; pass them in `inputs`.")
         if not isinstance(name, str):
             raise ToolError("name must be text.")
+        # After the inputs: a reason records the value the run is started with
+        params = self._with_reasons(params, why, setting_reasons)
         state = runner.start(self.app_root, self.workspace, workflow, entry["class"], params,
                              name[:100], self.online, self._multi_run(entry))
         state["link"] = self._page_link(entry["run_page"])
@@ -938,7 +939,9 @@ class Tools:
                 raise ToolError("file must be a path in the workspace.")
             path = Path(self.workspace, file)
             try:
-                path.resolve().relative_to(Path(self.workspace).resolve())
+                # By its path, not where it resolves to: a demo workspace's
+                # files are links to the demo
+                Path(os.path.abspath(path)).relative_to(os.path.abspath(self.workspace))
             except ValueError as e:
                 raise ToolError("file must be a path inside the workspace.") from e
             if not path.exists():
@@ -1012,10 +1015,7 @@ class Tools:
     def _read_result(self, path, workflow=None, run_id=None, offset=0, limit=50, columns=None,
                      analysis=None) -> dict:
         workflow_dir, results, run_id = self._where(workflow, run_id, analysis)
-        rel = PurePosixPath(path) if isinstance(path, str) else None
-        if rel is None or rel.is_absolute() or ".." in rel.parts or not rel.parts:
-            raise ToolError(f"Not a result path: {path!r}.")
-        target = Path(results, *rel.parts)
+        target = _result_path(results, path)
         if not target.is_file():
             raise ToolError(f"No result file {path!r}. See list_results.")
         offset, limit = max(0, int(offset)), max(1, min(int(limit), MAX_ROWS))
@@ -1163,6 +1163,9 @@ class Tools:
                 raise ToolError("This workflow keeps one result set; leave run_id out.")
             if not isinstance(run_id, str) or runner._runs(workflow_dir).get(run_id) is None:
                 raise ToolError(f"No run {run_id!r}. See list_runs.")
+        elif self._multi_run(entry):
+            # Name the run that will be shown, the newest finished one.
+            run_id = runner._runs(workflow_dir).latest()
         if not isinstance(note, str):
             raise ToolError("note must be text.")
         shown_view = None
@@ -1315,6 +1318,21 @@ def _looks_tabular(path: Path, suffix: str) -> bool:
     return "\t" in first
 
 
+def _result_path(results: Path, path) -> Path:
+    """``path`` (relative, ``/`` or ``\\`` between folders) inside ``results``;
+    ``ToolError`` for anything that would leave it: absolute paths, Windows
+    drives and ``..``."""
+    if not isinstance(path, str) or not path.strip():
+        raise ToolError(f"Not a result path: {path!r}.")
+    rel = PurePosixPath(path.replace("\\", "/"))
+    if (rel.is_absolute() or not rel.parts or ".." in rel.parts
+            or any(":" in part for part in rel.parts)):
+        raise ToolError(f"Not a result path: {path!r}.")
+    # Checked by its parts, not resolved: a demo workspace's results are
+    # links to the demo's files, which lie outside the folder on purpose
+    return Path(results, *rel.parts)
+
+
 def _read_table(path: Path, suffix: str, offset: int, limit: int, columns) -> dict:
     import pandas as pd
     if columns is not None and not (isinstance(columns, list) and all(isinstance(c, str) for c in columns)):
@@ -1325,8 +1343,20 @@ def _read_table(path: Path, suffix: str, offset: int, limit: int, columns) -> di
             pf = pq.ParquetFile(path)
             total = pf.metadata.num_rows
             names = pf.schema_arrow.names
-            df = pd.read_parquet(path, columns=[c for c in columns if c in names] if columns else None)
-            df = df.iloc[offset:offset + limit]
+            use = [c for c in columns if c in names] if columns else None
+            # Read only the row groups that hold the page, not the whole file.
+            parts, start = [], 0
+            for g in range(pf.num_row_groups):
+                size = pf.metadata.row_group(g).num_rows
+                if start + size > offset and start < offset + limit:
+                    part = pf.read_row_group(g, columns=use).to_pandas()
+                    lo = max(0, offset - start)
+                    parts.append(part.iloc[lo:lo + (offset + limit - max(start, offset))])
+                start += size
+                if start >= offset + limit:
+                    break
+            df = (pd.concat(parts, ignore_index=True) if parts
+                  else pf.schema_arrow.empty_table().select(use or names).to_pandas())
         else:
             sep = TABLE_SUFFIXES[suffix]
             names = list(pd.read_csv(path, sep=sep, nrows=0).columns)

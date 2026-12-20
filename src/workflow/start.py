@@ -100,6 +100,24 @@ def prepare(workflow_dir: Path, multi_run: bool, name: str = "") -> str | None:
     return run_id
 
 
+def restore_pending(workflow_dir: Path, saved: bytes | None) -> None:
+    """Put back the params.json ``prepare`` started from, after a start that
+    did not happen, so its follow-up, run name and reasons wait for the next."""
+    if saved is None:
+        return
+    tmp = Path(workflow_dir, "params.json.restore-tmp")
+    tmp.write_bytes(saved)
+    os.replace(tmp, Path(workflow_dir, "params.json"))
+
+
+def pending_params(workflow_dir: Path) -> bytes | None:
+    """params.json as it is before ``prepare`` takes the start's metadata out."""
+    try:
+        return Path(workflow_dir, "params.json").read_bytes()
+    except OSError:
+        return None
+
+
 def launch_local(workflow_dir: Path, workflow_class: str, workflow_module: str,
                  run_id: str | None = None, app_root: str = APP_ROOT,
                  detach: bool = False) -> subprocess.Popen | None:

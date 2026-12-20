@@ -506,7 +506,9 @@ def to_markdown(report: dict) -> str:
             md += [f"_{'The AI assistant: ' if step.get('by_assistant') else ''}{step['note']}_", ""]
         if step["params"]:
             md += _table(["Parameter", "Value"], [[k, v] for k, v in step["params"].items()])
-        elif step["recorded"] and step["kind"] != "assistant":
+        elif step["kind"] == "assistant":
+            pass
+        elif step["recorded"]:
             md += ["All parameters at their defaults."]
         else:
             md += ["Parameters were not recorded for this call."]

@@ -565,15 +565,18 @@ class McpHandler(SyncHandler):
             self.set_header("WWW-Authenticate", 'Bearer realm="openms-app"')
         super().write_error(status_code, **kwargs)
 
-    def _rate_limit(self) -> None:
-        auth = self.request.headers.get("Authorization", "")
-        key = hashlib.sha256(auth.encode()).hexdigest()
+    def _rate_limit(self, cost: int = 1) -> None:
+        """Count ``cost`` calls (each message of a batch is one) against the
+        token's budget. The key is the token itself, so spelling the header
+        differently ("bearer", extra spaces) does not reset it."""
+        _, _, token = self.request.headers.get("Authorization", "").partition(" ")
+        key = hashlib.sha256(token.strip().encode()).hexdigest()
         now = time.monotonic()
         calls = [t for t in self._calls.get(key, []) if now - t < 60]
-        if len(calls) >= int(self.agent["calls_per_minute"]):
+        if len(calls) + max(1, cost) > int(self.agent["calls_per_minute"]):
             self.set_header("Retry-After", "30")
             raise tornado.web.HTTPError(429, "too many requests; wait a minute")
-        calls.append(now)
+        calls.extend([now] * max(1, cost))
         self._calls[key] = calls
         if len(self._calls) > 10000:  # forget idle tokens
             for k in [k for k, v in self._calls.items() if now - v[-1] > 60]:
@@ -587,15 +590,17 @@ class McpHandler(SyncHandler):
 
     async def post(self):
         workspace = self.workspace()
-        self._rate_limit()
         limit = int(self.agent["max_upload_mb"] * 1024 ** 2 * 4 / 3) + 1024 ** 2
         if len(self.request.body) > limit:
+            self._rate_limit()
             raise tornado.web.HTTPError(413, "request too large; send files in parts")
         try:
             message = json.loads(self.request.body or b"null")
         except ValueError:
+            self._rate_limit()
             self.finish(mcp_protocol._error(None, mcp_protocol.PARSE_ERROR, "not JSON"))
             return
+        self._rate_limit(len(message) if isinstance(message, list) else 1)
         tools = self._tools(workspace)
         answer = await tornado.ioloop.IOLoop.current().run_in_executor(
             None, mcp_protocol.handle, message, tools)

@@ -7,6 +7,7 @@ shared or saved workspace carries them. An assistant writes the same notes
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -27,11 +28,14 @@ def notes_button(key: str, label: str, widget_key: str, workspace: Optional[Path
                  help_text: str = "Notes") -> None:
     """A 📝 popover with the notes kept under ``key`` (``annotations.file_key``
     or ``annotations.dataset_key``), a field to add one and a button per note to
-    remove it. ``label`` names what the notes are about."""
+    remove it. ``label`` names what the notes are about. The widgets' keys
+    carry ``key`` too, so a draft stays with what it was written about when the
+    popover shows another file or dataset."""
     workspace = workspace or st.session_state.get("workspace")
     if workspace is None:
         return
     kept = annotations.notes(workspace, key)
+    widget_key = f"{widget_key}_{hashlib.sha256(key.encode('utf-8')).hexdigest()[:10]}"
     icon = ":material/sticky_note_2:" if kept else ":material/note_add:"
     title = f"{len(kept)}" if kept else ""
     with st.popover(title, icon=icon, help=f"{help_text}: {label}"):
