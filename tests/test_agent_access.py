@@ -24,6 +24,19 @@ from src.agent_access.stdio import serve  # noqa: E402
 from src.agent_access.tools import Tools  # noqa: E402
 from src.sync import server, tokens  # noqa: E402
 
+def _example_app() -> bool:
+    """True where the template's example workflow is still the app's (not in a derived app)."""
+    try:
+        from src.Workflow import Workflow  # noqa: F401
+    except ImportError:
+        return False
+    return Path("content", "topp_workflow_parameter.py").exists()
+
+
+# Tests that run the example workflow; an app that replaced it gets them skipped
+needs_example = pytest.mark.skipif(not _example_app(), reason="needs the template's example workflow")
+
+
 WF = "topp-workflow"
 SETTINGS = {
     "app-name": "Test App", "version": "1.2.3", "online_deployment": True,
@@ -221,6 +234,7 @@ def test_upload_in_parts_and_list(mcp):
     assert json.loads(log[-1])["tool"] == "list_files"
 
 
+@needs_example
 def test_describe_and_settings(tmp_path):
     ws = _workspace(tmp_path)
     tools = Tools(Path.cwd(), ws, agent_settings({**SETTINGS, "online_deployment": False}))
@@ -252,6 +266,7 @@ def test_describe_and_settings(tmp_path):
         tools.call("describe_workflow", {"workflow": "other"})
 
 
+@needs_example
 def test_start_run_needs_files(tmp_path):
     ws = _workspace(tmp_path)
     tools = Tools(Path.cwd(), ws, agent_settings({**SETTINGS, "online_deployment": False}))
@@ -262,6 +277,7 @@ def test_start_run_needs_files(tmp_path):
         tools.call("start_run", {"workflow": WF, "inputs": {"mzML-files": ["missing.mzML"]}})
 
 
+@needs_example
 def test_read_results_and_download(mcp):
     listed = _call(mcp, "list_results", workflow=WF)["structuredContent"]["files"]
     paths = {f["path"] for f in listed}
@@ -324,6 +340,7 @@ def test_an_assistant_starts_a_run_as_the_run_button_does(tmp_path, monkeypatch)
     assert report_for(workflow_dir, run_id)["run"]["follows"] == "First run"
 
 
+@needs_example
 def test_download_of_a_linked_result(mcp, tmp_path):
     # Demo workspaces link their results into the demo's source, outside the workspace.
     source = tmp_path / "demo-source" / "linked.tsv"
@@ -374,6 +391,7 @@ def test_local_snippets_set_pythonpath(tmp_path):
     assert next(iter(config["mcpServers"].values()))["env"] == {"PYTHONPATH": root}
 
 
+@needs_example
 def test_show_in_app(tmp_path):
     from src.agent_access import show
     from src.agent_access.tools import ToolError
@@ -441,6 +459,7 @@ def _feature_matrix(ws: Path) -> str:
     return run_id
 
 
+@needs_example
 def test_result_views_and_components(tmp_path):
     from src.agent_access.tools import ToolError
     ws = _workspace(tmp_path)
@@ -480,6 +499,7 @@ def test_result_views_and_components(tmp_path):
         tools.call("look_at_results", {"workflow": WF, "select": {key: "0"}})
 
 
+@needs_example
 def test_show_a_view_the_assistant_composed(tmp_path):
     from src.agent_access.tools import ToolError
     from src.layout_manager.layout import load_views

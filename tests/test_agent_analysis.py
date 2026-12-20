@@ -16,6 +16,19 @@ from src.agent_access.config import agent_settings
 from src.agent_access.tools import ToolError, Tools
 from src.workflow.processing_report import report_for, to_markdown
 
+def _example_app() -> bool:
+    """True where the template's example workflow is still the app's (not in a derived app)."""
+    try:
+        from src.Workflow import Workflow  # noqa: F401
+    except ImportError:
+        return False
+    return Path("content", "topp_workflow_parameter.py").exists()
+
+
+# Tests that run the example workflow; an app that replaced it gets them skipped
+needs_example = pytest.mark.skipif(not _example_app(), reason="needs the template's example workflow")
+
+
 WF = "topp-workflow"
 SETTINGS = {"app-name": "Test App", "version": "1.2.3", "online_deployment": False,
             "agent_access": {"enabled": True, "workflows": {WF: {"class": "src.Workflow:Workflow"}}}}
@@ -143,6 +156,7 @@ def test_a_step_checks_the_tool_and_its_files(tools_on_path, workspace):
     assert not tools_on_path.exists()
 
 
+@needs_example
 def test_an_analysis_built_on_a_run_starts_from_its_steps(tools_on_path, workspace):
     from src.workflow.RunManager import FINISHED, RunManager
     from src.workflow.progress import RunProgress
