@@ -10,7 +10,11 @@ import io
 import json
 import socket
 import threading
+import sys
 from pathlib import Path
+
+# Run from any directory (`pytest tests/` too): the tests import the app's src package.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 import requests
