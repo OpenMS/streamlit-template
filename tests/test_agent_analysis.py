@@ -251,6 +251,10 @@ def test_a_script_of_the_assistant_is_a_recorded_step(tools_on_path, workspace):
     failed = tools.call("run_script", {"analysis": aid, "code": "raise SystemExit(3)",
                                        "outputs": {"out": "none.tsv"}, "wait": 60})
     assert not failed["ok"]
+    # An output left from an earlier step does not count as written by this one
+    stale = tools.call("run_script", {"analysis": aid, "code": "pass",
+                                      "outputs": {"table": "chars.tsv"}, "wait": 60})
+    assert not stale["ok"]
     with pytest.raises(ToolError, match="does not compile"):
         tools.call("run_script", {"analysis": aid, "code": "def (", "outputs": {"out": "x.tsv"}})
     with pytest.raises(ToolError, match="No file"):

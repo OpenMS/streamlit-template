@@ -12,6 +12,7 @@ workspace has never shown it).
 import json
 import logging
 import os
+import tempfile
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -39,9 +40,14 @@ def read_params(workflow_dir: Path) -> dict:
 
 def write_params(workflow_dir: Path, params: dict) -> None:
     workflow_dir.mkdir(parents=True, exist_ok=True)
-    tmp = Path(workflow_dir, "params.json.agent-tmp")
-    tmp.write_text(json.dumps(params, indent=4), encoding="utf-8")
-    os.replace(tmp, Path(workflow_dir, "params.json"))
+    fd, tmp = tempfile.mkstemp(dir=workflow_dir, prefix=".params.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(params, indent=4))
+        os.replace(tmp, Path(workflow_dir, "params.json"))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def topp_tools(params: dict, workflow_dir: Path) -> list[str]:

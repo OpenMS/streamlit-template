@@ -266,6 +266,8 @@ def test_describe_and_settings(tmp_path):
                 {"_defaults": {}}):
         with pytest.raises(ToolError):
             tools.call("update_settings", {"workflow": WF, "settings": bad})
+    with pytest.raises(ToolError, match="is an input"):
+        tools.call("update_settings", {"workflow": WF, "settings": {"mzML-files": ["a.mzML"]}})
     with pytest.raises(ToolError, match="Unknown workflow"):
         tools.call("describe_workflow", {"workflow": "other"})
 

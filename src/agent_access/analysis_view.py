@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.io as pio
 import streamlit as st
 
-from src.common.common import show_fig, show_table
+from src.common.common import follow_app_theme
 from src.workflow.processing_report import report_for
 from src.workflow.report_ui import report_buttons
 
@@ -58,7 +58,12 @@ def _analysis(workspace: Path, analysis_id: str, run: dict) -> None:
     if run.get("summary"):
         st.markdown(run["summary"])
     for i, item in enumerate(analysis.shown(folder)):
-        path = Path(results, item["file"])
+        rel = str(item.get("file", "")).replace("\\", "/")
+        # view.json may come from a shared workspace file: show only files
+        # inside this analysis' results.
+        if not rel or rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
+            continue
+        path = Path(results, rel)
         if not path.is_file():
             continue
         st.subheader(item["title"])
@@ -76,13 +81,19 @@ def _draw(path: Path, item: dict, key: str) -> None:
     kind = item["kind"]
     try:
         if kind == "plot":
-            show_fig(pio.from_json(path.read_text(encoding="utf-8")), path.stem)
+            fig = follow_app_theme(pio.from_json(path.read_text(encoding="utf-8")))
+            st.plotly_chart(fig, use_container_width=True, key=f"{key}-plot",
+                            config={"displaylogo": False, "toImageButtonOptions": {
+                                "filename": path.stem,
+                                "format": st.session_state.get("image-format", "svg")}})
         elif kind == "table":
             if path.suffix.lower() in (".parquet", ".pq"):
                 df = pd.read_parquet(path)
             else:
                 df = pd.read_csv(path, sep="," if path.suffix.lower() == ".csv" else "\t")
-            show_table(df, path.stem)
+            st.dataframe(df, use_container_width=True, key=f"{key}-table")
+            st.download_button("Download Table", df.to_csv(sep="\t").encode("utf-8"),
+                               path.stem.replace(" ", "-") + ".tsv", key=f"{key}-download")
         elif kind == "image":
             st.image(str(path))
         else:

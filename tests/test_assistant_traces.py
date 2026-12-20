@@ -91,10 +91,14 @@ def test_the_report_names_the_reasons():
 def test_tools_pass_reasons_on(tmp_path):
     ws = _workspace(tmp_path)
     tools = Tools(Path.cwd(), ws, agent_settings(SETTINGS))
-    tools.call("update_settings", {"workflow": WF, "settings": {"mzML-files": []},
-                                   "setting_reasons": {"mzML-files": "None yet"}})
+    params = describe.read_params(Path(ws, WF))
+    describe.write_params(Path(ws, WF), {**params, "cutoff": 1})
+    tools.call("update_settings", {"workflow": WF, "settings": {"cutoff": 2},
+                                   "setting_reasons": {"cutoff": "Noisy runs"}})
     stored = describe.read_params(Path(ws, WF))[reasons.REASONS_KEY]
-    assert stored["pending"] and stored["settings"]["mzML-files"]["why"] == "None yet"
+    assert stored["pending"] and stored["settings"]["cutoff"]["why"] == "Noisy runs"
+    with pytest.raises(ToolError, match="is an input"):
+        tools.call("update_settings", {"workflow": WF, "settings": {"mzML-files": []}})
     with pytest.raises(ToolError):
         tools.call("update_settings", {"workflow": WF, "settings": {}, "setting_reasons": ["x"]})
 

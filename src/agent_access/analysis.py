@@ -257,17 +257,33 @@ def is_topp_tool(tool: str) -> bool:
 
 def submit(workspace: Path, analysis: str, step: dict, app_root: Path) -> int:
     """Start a tool step in a process of its own; returns its number."""
+    from src.workflow.file_lock import file_lock
+
     folder = run_dir(workspace, analysis)
-    _check_open(workspace, analysis, folder)
     if step.get("kind") != "python" and not is_topp_tool(step["tool"]):
         raise AnalysisError(f"{step['tool']} is not an OpenMS tool installed here.")
-    number = _record(folder, step)
-    proc = subprocess.Popen(  # noqa: S603 - this module, the app's own interpreter
-        [sys.executable, "-m", "src.agent_access.analysis", str(folder), str(number)],
-        cwd=str(app_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, start_new_session=True)
-    _write_json(Path(folder, "steps", f"{number:03d}.pid.json"), {"pid": proc.pid})
+    # One step at a time: the busy check, the step's number and its pid are
+    # taken together, also by another replica of the server.
+    try:
+        with file_lock(Path(folder, ".locks", "submit.lock"), blocking=False):
+            _check_open(workspace, analysis, folder)
+            number = _record(folder, step)
+            proc = subprocess.Popen(  # noqa: S603 - this module, the app's own interpreter
+                [sys.executable, "-m", "src.agent_access.analysis", str(folder), str(number)],
+                cwd=str(app_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+            _write_json(Path(folder, "steps", f"{number:03d}.pid.json"), {"pid": proc.pid})
+    except BlockingIOError:
+        raise AnalysisError("Another step of this analysis is being started; wait for it with get_step.")
     return number
+
+
+def _stamp(path: Path):
+    try:
+        st_ = path.stat()
+    except OSError:
+        return None
+    return st_.st_mtime_ns, st_.st_size
 
 
 def _check_open(workspace: Path, analysis: str, folder: Path) -> None:
@@ -449,6 +465,9 @@ def execute(folder: Path, number: int) -> dict:
     start = log.stat().st_size if log.exists() else 0
     before = len((_read_json(Path(folder, "logs", "progress.json")) or {}).get("steps") or [])
     tool = step["tool"]
+    # A file left by an earlier step does not count as this step's output
+    # unless this step wrote it again.
+    earlier = {p: _stamp(p) for paths in step["outputs"].values() for p in map(Path, paths)}
     logger.log(f"Assistant: {tool}" + (f" ({step['why']})" if step.get("why") else ""), 0)
     ok = False
     limit = _time_limit(step)
@@ -480,10 +499,11 @@ def execute(folder: Path, number: int) -> dict:
     shutil.rmtree(executor.pid_dir, ignore_errors=True)
     results = Path(folder, "results").resolve()
     outputs = [Path(p) for paths in step["outputs"].values() for p in paths]
-    result = {"number": number, "ok": bool(ok) and all(p.exists() for p in outputs),
+    written = [p for p in outputs if p.exists() and _stamp(p) != earlier.get(p)]
+    result = {"number": number, "ok": bool(ok) and len(written) == len(outputs),
               "written": [{"file": p.relative_to(results).as_posix(), "size": _size(p)}
-                          for p in outputs if p.exists()]}
-    missing = [p.relative_to(results).as_posix() for p in outputs if not p.exists()]
+                          for p in written]}
+    missing = [p.relative_to(results).as_posix() for p in outputs if p not in written]
     if missing:
         # The processing report must not list a step as done that did not
         # write what it was asked for.

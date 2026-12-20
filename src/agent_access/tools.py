@@ -563,7 +563,7 @@ class Tools:
     # -- settings --------------------------------------------------------------
 
     def _apply_settings(self, workflow: str, workflow_dir: Path, params: dict,
-                        settings, preset) -> tuple[dict, list[str]]:
+                        settings, preset, input_keys=()) -> tuple[dict, list[str]]:
         changed = []
         if preset is not None:
             values = describe.preset(workflow, preset, self.app_root)
@@ -581,6 +581,10 @@ class Tools:
         for key, value in settings.items():
             if not isinstance(key, str):
                 raise ToolError(f"Not a setting: {key!r}.")
+            if key in input_keys:
+                # Files are picked by name through inputs, which checks that
+                # they belong to this workspace; a path given here would not be.
+                raise ToolError(f"{key!r} is an input; pick its files with inputs of start_run.")
             tool, sep, path = key.partition(":")
             if sep and tool in tools:
                 path = path[2:] if path.startswith("1:") else path
@@ -827,8 +831,9 @@ class Tools:
         if runner.status(self.workspace, workflow, self.online)["running"]:
             raise ToolError(f"{workflow} is running; change its settings after it ends.")
         self._ensure_described(entry, workflow_dir)
-        params, changed = self._apply_settings(workflow, workflow_dir,
-                                               describe.read_params(workflow_dir), settings, preset)
+        params = describe.read_params(workflow_dir)
+        params, changed = self._apply_settings(workflow, workflow_dir, params, settings, preset,
+                                               self._input_keys(entry, workflow_dir, params))
         params = self._with_reasons(params, None, setting_reasons)
         describe.write_params(workflow_dir, params)
         return {"changed": changed,
@@ -839,7 +844,8 @@ class Tools:
         workflow, entry, workflow_dir = self._workflow(workflow)
         self._ensure_described(entry, workflow_dir)
         params = describe.read_params(workflow_dir)
-        params, _ = self._apply_settings(workflow, workflow_dir, params, settings, preset)
+        params, _ = self._apply_settings(workflow, workflow_dir, params, settings, preset,
+                                         self._input_keys(entry, workflow_dir, params))
         keys = self._input_keys(entry, workflow_dir, params)
         if inputs is not None:
             if not isinstance(inputs, dict):
