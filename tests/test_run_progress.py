@@ -445,3 +445,29 @@ def test_a_recovery_without_a_note_still_counts(tmp_path):
     progress.end_step(step)
     assert progress.recover("Tool", "B.mzML", "") == 1
     assert failures(read_progress(tmp_path), left_out=True) == []
+
+
+def _failed_on_path(progress, path, returncode):
+    io = [{"inputs": [path], "outputs": [path + ".out"]}]
+    step = progress.start_step(
+        "Tool", [path.rsplit("/", 1)[-1]], allow_failed=True,
+        provenance={"kind": "topp", "program": "Tool", "io": io},
+    )
+    progress.file_finished(step, 0, False, returncode=returncode)
+    progress.end_step(step)
+
+
+def test_inputs_of_one_name_in_two_steps_are_both_listed(tmp_path):
+    progress = RunProgress(tmp_path)
+    _failed_on_path(progress, "/one/A.mzML", 1)
+    _failed_on_path(progress, "/two/A.mzML", 2)
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [f["returncode"] for f in left] == [1, 2]
+
+
+def test_a_retry_of_the_same_input_is_listed_once(tmp_path):
+    progress = RunProgress(tmp_path)
+    _failed_on_path(progress, "/one/A.mzML", 1)
+    _failed_on_path(progress, "/one/A.mzML", 2)
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [f["returncode"] for f in left] == [1]
