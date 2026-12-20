@@ -312,3 +312,31 @@ def test_nothing_is_kept_without_a_recorded_start(tmp_path):
 
     assert not keep_report(Path(tmp_path, "wf"), Path(tmp_path, "kept"))
     assert not Path(tmp_path, "kept").exists()
+
+
+def test_a_recovered_command_stays_failed_in_the_report(tmp_path):
+    """A file a tool failed on and a later call rescued: the report says both."""
+    from src.workflow.progress import failures
+
+    progress = RunProgress(tmp_path)
+    io = command_io({"in": ["/r/A.idXML", "/r/Blank.idXML"], "out": ["/r/A_per.idXML", "/r/Blank_per.idXML"]}, 2)
+    step = progress.start_step("PercolatorAdapter", ["A.idXML", "Blank.idXML"], allow_failed=True,
+                               provenance={"kind": "topp", "program": "PercolatorAdapter",
+                                           "version": "3.6.0", "params": {}, "io": io})
+    progress.file_finished(step, 0, True)
+    progress.file_finished(step, 1, False, returncode=6, output=["too few matches"])
+    progress.end_step(step)
+    _step(progress, "PercolatorAdapter",
+          command_io({"in": ["/r/Blank.idXML"], "out": ["/r/staged/Blank_per.idXML"]}, 1),
+          params={"static": "true"})
+    progress.record_alias("/r/Blank_per.idXML", "/r/staged/Blank_per.idXML", "rescored with another model")
+    progress.recover("PercolatorAdapter", "Blank.idXML", "rescored with another model")
+
+    state = read_progress(tmp_path)
+    report = build_report(state)
+    blank = next(i for i in report["inputs"] if i["name"] == "Blank.idXML")
+    assert [(c["tool"], c["status"]) for c in blank["calls"]] == [
+        ("PercolatorAdapter", "failed"),  # the first call exited 6, and the report says so
+        ("PercolatorAdapter", "done"),  # the rescue gave the result
+    ]
+    assert failures(state, left_out=True) == []  # not excluded from the results

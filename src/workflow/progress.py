@@ -194,6 +194,30 @@ class RunProgress:
 
         self._update(change)
 
+    def recover(self, tool: str, name: str, note: str) -> int:
+        """Say that a file ``tool`` failed on was brought back by a later step.
+
+        A workflow that goes on without a file (``allow_failed``) may still
+        get a result for it another way, such as a rescue with other settings.
+        Every failed entry of ``tool`` named ``name`` in such a step keeps its
+        "failed" status, exit code and output, for the processing report, and
+        gets ``recovered`` (``note``), so the Run page no longer lists the
+        file as left out. Returns the number of entries marked.
+        """
+
+        def change(state):
+            marked = 0
+            for step in state.get("steps", []):
+                if step.get("tool") != tool or not step.get("allow_failed"):
+                    continue
+                for entry in step.get("files", []):
+                    if entry.get("name") == name and entry.get("status") == FAILED:
+                        entry["recovered"] = note
+                        marked += 1
+            return marked
+
+        return self._update(change) or 0
+
     def end_step(self, step: int) -> None:
         def change(state):
             state["steps"][step]["ended"] = time.time()
@@ -324,25 +348,34 @@ def failures(state: Optional[dict], left_out: Optional[bool] = None) -> List[dic
     "tool", "file"}.
 
     ``left_out=True`` gives only the files of steps the run went on without
-    (``allow_failed``), ``False`` only the others, ``None`` all of them.
+    (``allow_failed``), ``False`` only the others, ``None`` all of them. A
+    failure a later step made good (``RunProgress.recover``) is not one, and a
+    file left out by several attempts of one tool is listed once, by the first.
     """
     found = []
+    listed = set()
     for step in (state or {}).get("steps", []):
         if left_out is not None and bool(step.get("allow_failed")) != left_out:
             continue
         for i, entry in enumerate(step["files"]):
-            if entry["status"] == FAILED:
-                output = entry.get("output", [])
-                found.append(
-                    {
-                        "context": failure_context(step, i),
-                        "message": key_message(output),
-                        "returncode": entry.get("returncode"),
-                        "output": output,
-                        "tool": step["tool"],
-                        "file": entry["name"],
-                    }
-                )
+            if entry["status"] != FAILED or entry.get("recovered"):
+                continue
+            if step.get("allow_failed"):
+                key = (step["tool"], entry["name"])
+                if key in listed:
+                    continue
+                listed.add(key)
+            output = entry.get("output", [])
+            found.append(
+                {
+                    "context": failure_context(step, i),
+                    "message": key_message(output),
+                    "returncode": entry.get("returncode"),
+                    "output": output,
+                    "tool": step["tool"],
+                    "file": entry["name"],
+                }
+            )
     return found
 
 

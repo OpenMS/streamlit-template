@@ -385,3 +385,42 @@ def test_tool_progress_from_the_log(tmp_path):
     with open(log, "a") as f:
         f.write("  7 %\n")
     assert tool_progress(log) == ("matching tags", 0.07)
+
+
+def _left_out_step(progress, tool, names, failed, rc=6):
+    step = progress.start_step(tool, names, allow_failed=True)
+    for i in range(len(names)):
+        progress.file_started(step, i)
+        progress.file_finished(step, i, i not in failed, returncode=rc if i in failed else 0,
+                               output=[f"Error: {tool} gave up on {names[i]}"] if i in failed else None)
+    progress.end_step(step)
+
+
+def test_a_recovered_file_keeps_its_failure_but_is_not_left_out(tmp_path):
+    from src.workflow.progress import FAILED, RunProgress, failures, read_progress
+
+    progress = RunProgress(tmp_path)
+    _left_out_step(progress, "PercolatorAdapter", ["A.idXML", "Blank.idXML", "B.idXML"], {1})
+    assert [f["file"] for f in failures(read_progress(tmp_path), left_out=True)] == ["Blank.idXML"]
+
+    assert progress.recover("PercolatorAdapter", "Blank.idXML", "rescored with another model") == 1
+    state = read_progress(tmp_path)
+    entry = state["steps"][0]["files"][1]
+    assert entry["status"] == FAILED and entry["returncode"] == 6  # what happened stays
+    assert entry["recovered"] == "rescored with another model"
+    assert failures(state, left_out=True) == []
+    assert failures(state) == []
+    # Only failed entries of that tool are marked
+    assert progress.recover("PercolatorAdapter", "A.idXML", "x") == 0
+    assert progress.recover("CometAdapter", "Blank.idXML", "x") == 0
+
+
+def test_a_file_left_out_by_several_attempts_is_listed_once(tmp_path):
+    from src.workflow.progress import RunProgress, failures, read_progress
+
+    progress = RunProgress(tmp_path)
+    _left_out_step(progress, "PercolatorAdapter", ["A.idXML", "Blank.idXML", "B.idXML"], {1})
+    _left_out_step(progress, "PercolatorAdapter", ["Blank.idXML"], {0})
+    left = failures(read_progress(tmp_path), left_out=True)
+    assert [(f["tool"], f["file"]) for f in left] == [("PercolatorAdapter", "Blank.idXML")]
+    assert "file 2 of 3" in left[0]["context"]  # the first attempt names it
