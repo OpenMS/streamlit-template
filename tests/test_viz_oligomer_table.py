@@ -30,7 +30,18 @@ def test_payload_keeps_row_columns_only():
 def test_payload_from_dataframe():
     pd = pytest.importorskip("pandas")
     data = oligomer_table.payload(pd.DataFrame([{"group": "g", "charge": 3}]))
-    assert data["rows"] == [{"group": "g", "charge": 3}]
+    assert data["rows"] == [{"group": "g", "charge": 3, "copies": []}]
+
+
+def test_payload_missing_values_are_none():
+    pd = pytest.importorskip("pandas")
+    rows = pd.DataFrame([_row(mz=float("nan"), fits=[{"label": "Na", "error": float("inf")}]),
+                         _row(mz=1.5)])
+    data = oligomer_table.payload(rows)
+    assert data["rows"][0]["mz"] is None and data["rows"][1]["mz"] == 1.5
+    assert data["rows"][0]["fits"] == [{"label": "Na", "error": None}]
+    import json
+    json.dumps(data, allow_nan=False)
 
 
 def test_listed_in_catalog():
