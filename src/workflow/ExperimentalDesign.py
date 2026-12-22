@@ -7,7 +7,8 @@ fraction are technical replicates of one sample.
 
 It is read from and written to the OpenMS experimental design format
 (``design.tsv``, which ProteomicsLFQ, ProteinQuantifier and MSstatsConverter
-take via ``-design``), and read from SDRF. This module has no Streamlit
+take via ``-design``), and read from SDRF and from plain tables such as
+MaxQuant's experimental design template. This module has no Streamlit
 dependency, so ``execution()`` can call ``load_design()`` inside a queue
 worker.
 """
@@ -55,17 +56,88 @@ def _normalize(design: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+def _stem(name: str) -> str:
+    """A file name without its extension, lower case: ``Run_01.raw``, ``run_01.mzML.gz`` and ``run_01`` are one stem."""
+    name = _file_name(name).lower()
+    for _ in range(2):
+        head, dot, ext = name.rpartition(".")
+        if not dot or not head or ext not in _EXTENSIONS:
+            break
+        name = head
+    return name
+
+
+# Extensions a design may name a file by: the converted mzML of a vendor file
+# keeps the vendor file's stem, and MaxQuant lists raw files without any.
+_EXTENSIONS = {"mzml", "mzxml", "mgf", "raw", "d", "wiff", "wiff2", "gz", "zip", "tdf", "baf"}
+
+
+def match_files(names: List[str], files: List[str]) -> List[int]:
+    """For each of ``names``, the index of the file of ``files`` it names, or -1.
+
+    A name matches the file of the same name, else the file of the same stem in
+    any case (a design that lists ``run.raw`` applies to ``run.mzML``, one from
+    MaxQuant that lists ``run`` too). Folders are ignored, and each file is
+    taken by one name only, in order.
+    """
+    file_names = [_file_name(str(f)) for f in files]
+    taken = set()
+    out = []
+    for name in names:
+        name = _file_name(str(name))
+        hit = next((i for i, f in enumerate(file_names) if i not in taken and f == name), -1)
+        out.append(hit)
+        if hit >= 0:
+            taken.add(hit)
+    for k, name in enumerate(names):
+        if out[k] >= 0:
+            continue
+        stem = _stem(str(name))
+        hit = next((i for i, f in enumerate(file_names) if i not in taken and _stem(f) == stem), -1)
+        out[k] = hit
+        if hit >= 0:
+            taken.add(hit)
+    return out
+
+
 def align_design(design: pd.DataFrame, files: List[str]) -> pd.DataFrame:
     """The design restricted to ``files``, in their order, with default rows for files it does not list.
 
     Files are matched by name, so a design written on another machine (other
-    directories) still applies.
+    directories) still applies, and by stem when no name is the same
+    (``match_files``).
     """
-    design = _normalize(design).drop_duplicates("file", keep="first")
+    design = _normalize(design).drop_duplicates("file", keep="first").reset_index(drop=True)
+    names = [_file_name(str(f)) for f in files]
+    targets = match_files(list(design["file"]), names)
+    design = design.loc[pd.Series([t >= 0 for t in targets], index=design.index, dtype=bool)].copy()
+    design["file"] = pd.Series([names[t] for t in targets if t >= 0], index=design.index, dtype="object")
     out = default_design(files).merge(design, on="file", how="left", suffixes=("_default", ""))
     for col in COLUMNS[1:]:
         out[col] = out[col].where(out[col].notna(), out[f"{col}_default"])
     return _normalize(out)
+
+
+def apply_design(current: pd.DataFrame, imported: pd.DataFrame, files: List[str]):
+    """An imported design laid over the current one of ``files``.
+
+    Each file the import names (by name or stem, see ``match_files``) takes its
+    row; the others keep theirs.
+
+    Returns:
+        (design, matched, unknown): the new design aligned to ``files``, the
+        number of files the import set, and the names it lists that are none
+        of ``files``.
+    """
+    imported = _normalize(imported).drop_duplicates("file", keep="first").reset_index(drop=True)
+    names = [_file_name(str(f)) for f in files]
+    targets = match_files(list(imported["file"]), names)
+    unknown = [f for f, t in zip(imported["file"], targets) if t < 0]
+    hits = imported.loc[pd.Series([t >= 0 for t in targets], index=imported.index, dtype=bool)].copy()
+    hits["file"] = pd.Series([names[t] for t in targets if t >= 0], index=hits.index, dtype="object")
+    current = align_design(current, files)
+    kept = current[~current["file"].isin(set(hits["file"]))]
+    return align_design(pd.concat([hits, kept]), files), len(hits), unknown
 
 
 def _is_sdrf(header: List[str]) -> bool:
@@ -126,14 +198,107 @@ def _from_openms(text: str) -> pd.DataFrame:
     return design.drop_duplicates("file", keep="first")
 
 
+# Column titles of a plain table (a spreadsheet's rows, MaxQuant's
+# experimentalDesignTemplate.txt: Name, Fraction, Experiment, PTM), in the
+# order they are tried; the first column that fits a field is taken.
+_TABLE_HEADERS = [
+    ("file", re.compile(r"^(file|file ?name|raw ?file|data ?file|spectra_filepath|run|raw|name)$", re.I)),
+    ("condition", re.compile(r"^(condition|group|experiment|msstats_condition|factor value.*)$", re.I)),
+    ("replicate", re.compile(r"^(bio(logical)?[ _]?)?(replicate|rep\.?)$|^msstats_bioreplicate$", re.I)),
+    ("fraction", re.compile(r"^fraction$", re.I)),
+]
+
+# ctrl_1, ctrl_rep2, ratio01_3 (a separator before the number) or liver2, A1
+# (none: the number alone, so no letter of the condition is taken for a marker)
+_TRAILING_REPLICATE = (
+    re.compile(r"^(.+?)[_\-. ]+(?:r|rep|br|replicate)?[_\-. ]?0*(\d+)$", re.I),
+    re.compile(r"^(.*[^\d_\-. ])0*(\d+)$", re.I),
+)
+
+
+def _split_replicates(design: pd.DataFrame) -> pd.DataFrame:
+    """Conditions like ``ctrl_1``, ``ctrl_2``, ``drug_1`` as condition and replicate.
+
+    MaxQuant's Experiment names a sample, so replicates often differ only by a
+    trailing number. They are split only when every condition ends in one and
+    some condition then has more than one replicate; otherwise the names stay
+    as they are.
+    """
+    matches = [
+        next((m for m in (p.match(str(c)) for p in _TRAILING_REPLICATE) if m), None)
+        for c in design["condition"]
+    ]
+    if not matches or not all(matches):
+        return design
+    split = pd.DataFrame({"condition": [m.group(1) for m in matches], "replicate": [int(m.group(2)) for m in matches]})
+    if split.groupby("condition")["replicate"].nunique().max() < 2:
+        return design
+    out = design.copy()
+    out["condition"] = split["condition"].to_numpy()
+    out["replicate"] = split["replicate"].to_numpy()
+    return out
+
+
+def _from_table(text: str) -> pd.DataFrame:
+    """Design rows from a plain table whose header names a file column and a condition column.
+
+    Tab- or comma-separated. MaxQuant's experimental design template is read
+    this way: Name is the file (without extension), Experiment the condition
+    (split into condition and replicate when it ends in a replicate number).
+    """
+    first = text.lstrip().split("\n", 1)[0]
+    sep = "\t" if "\t" in first else ","
+    table = pd.read_csv(io.StringIO(text), sep=sep, dtype=str, skipinitialspace=True)
+    found = {}
+    for field, pattern in _TABLE_HEADERS:
+        for column in table.columns:
+            if column not in found.values() and pattern.match(str(column).strip()):
+                found[field] = column
+                break
+    if "file" not in found:
+        raise ValueError("Not a design: no column of file names (File, Name, Raw file …).")
+    if "condition" not in found:
+        raise ValueError("Not a design: no Condition, Group or Experiment column.")
+    design = pd.DataFrame({
+        "file": table[found["file"]].fillna("").str.strip(),
+        "condition": table[found["condition"]].fillna("").str.strip(),
+        "replicate": table[found["replicate"]] if "replicate" in found else 1,
+        "fraction": table[found["fraction"]] if "fraction" in found else 1,
+    })
+    design = design[design["file"] != ""].drop_duplicates("file", keep="first").reset_index(drop=True)
+    if "replicate" in found:
+        return design
+    if str(found["condition"]).strip().lower() == "experiment":
+        # MaxQuant's Experiment names a sample: its files are fractions of it
+        return _split_replicates(design)
+    # A Condition or Group column names the condition as the user meant it.
+    fraction = pd.to_numeric(design["fraction"], errors="coerce").fillna(1)
+    if fraction.nunique() < 2:
+        # no fractions: each file is a sample of its own (as in default_design)
+        design["replicate"] = design.groupby("condition").cumcount() + 1
+        return design
+    # Fractions: one sample per condition is unambiguous. With several, which
+    # fractions belong together cannot be told from the rows, so it must be said.
+    per_fraction = design.assign(_f=fraction).groupby(["condition", "_f"]).size()
+    if per_fraction.max() > 1:
+        raise ValueError(
+            "This table has fractions and several samples per condition, but no Replicate column "
+            "saying which fractions belong to one sample. Add a Replicate column and import it again."
+        )
+    design["replicate"] = 1
+    return design
+
+
 def read_design(source: Union[str, Path, bytes]) -> pd.DataFrame:
-    """Parse an OpenMS design (one- or two-table) or an SDRF file into a design table.
+    """Parse a design into a design table: an OpenMS design (one- or two-table),
+    an SDRF file, or a plain table with a file and a condition column (MaxQuant's
+    experimental design template, a spreadsheet saved as TSV or CSV).
 
     Args:
         source: a path, or the file's content as text or bytes.
 
     Raises:
-        ValueError: if the content is neither format.
+        ValueError: if the content is none of these.
     """
     if isinstance(source, bytes):
         text = source.decode("utf-8-sig")
@@ -144,8 +309,10 @@ def read_design(source: Union[str, Path, bytes]) -> pd.DataFrame:
     header = text.lstrip().split("\n", 1)[0].rstrip("\r").split("\t")
     if _is_sdrf(header):
         design = _from_sdrf(pd.read_csv(io.StringIO(text), sep="\t", dtype=str))
-    else:
+    elif ("Spectra_Filepath" in header and "Fraction_Group" in header) or not text.strip():
         design = _from_openms(text)
+    else:
+        design = _from_table(text)
     return _normalize(design)
 
 

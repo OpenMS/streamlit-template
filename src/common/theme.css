@@ -45,6 +45,20 @@
   .st-key-openms-side-strip { background: transparent; box-shadow: none; }
 }
 
+/* The download badge of a running import (src/data_import/badge.py): a card
+   at the bottom right of every page, above the sticky Run bar where there is one. */
+.st-key-openms-import-badge {
+  position: fixed; right: 16px; bottom: 16px; z-index: 1000; width: 340px; max-width: calc(100vw - 32px);
+  padding: 12px 14px; border-radius: 8px; gap: .35rem;
+  background: #ffffff; color: #31333f; border: 1px solid #d6d6d9;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .25);
+}
+.st-key-openms-import-badge p { margin-bottom: 0; }
+body:has([class*="-run-button-bar"]) .st-key-openms-import-badge { bottom: 88px; }
+@media (prefers-color-scheme: dark) {
+  .st-key-openms-import-badge { background: #262730; color: #fafafa; border-color: #3d3f4a; }
+}
+
 /* Navigation: section names in the heading face, the current page as a blue pill */
 [data-testid="stNavSectionHeader"] {
   font-family: "Montserrat Alternates", sans-serif; font-size: .9rem; font-weight: 700;
@@ -78,6 +92,12 @@
   [data-testid="stMain"] iframe[title*="openms_insight"],
   [data-testid="stMain"] [data-testid="stPlotlyChart"] { background: #2b2627; box-shadow: none; }
 }
+
+/* Streamlit dims an element while the script reruns. An openms-insight view
+   keeps showing its data and updates itself when the new data arrives, so
+   dimming it only makes a click flicker: keep these views at full opacity. */
+[data-testid="stMain"] [data-stale="true"]:has(> iframe[title*="openms_insight"]),
+[data-testid="stMain"] [data-stale="true"]:has(> div > iframe[title*="openms_insight"]) { opacity: 1 !important; transition: none !important; }
 
 /* Expanders and the version box as soft rounded panels */
 [data-testid="stExpander"] details { border-radius: 16px; border: none; background: rgba(255, 255, 255, .6); }

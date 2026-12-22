@@ -270,6 +270,138 @@ def test_checksum_mismatch_is_an_error(tmp_path, server):
     assert status["state"] == "failed" and "checksum" in status["errors"][0]
 
 
+def _file_item(server, name, data):
+    server.add("/" + name, data)
+    return {"id": name, "name": name, "path": name, "kind": "file", "size": len(data),
+            "target": "mzML-files",
+            "files": [{"path": name, "size": len(data), "url": server.url("/" + name)}]}
+
+
+def _failing_fetch(monkeypatch, fails):
+    """``fetch`` that raises for an item's first ``fails[name]`` attempts;
+    returns the order in which items were attempted."""
+    order, original = [], job._Job.fetch
+
+    def fetch(self, item, f, dest, base=0):
+        order.append(item["name"])
+        if fails.get(item["name"], 0) > 0:
+            fails[item["name"]] -= 1
+            raise IOError("HTTP 503")
+        return original(self, item, f, dest, base)
+
+    monkeypatch.setattr(job._Job, "fetch", fetch)
+    return order
+
+
+def test_failed_file_is_tried_again_after_the_others(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    items = [_file_item(server, n, MZML_A) for n in ("a.mzML", "b.mzML", "c.mzML")]
+    order = _failing_fetch(monkeypatch, {"a.mzML": 2})
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=1)
+    assert order == ["a.mzML", "b.mzML", "c.mzML", "a.mzML", "a.mzML"]
+    assert status["state"] == "done" and not status["errors"] and not status["failed"]
+    assert sorted(e["name"] for e in status["imported"]) == ["a.mzML", "b.mzML", "c.mzML"]
+    assert status["done_items"] == 3 and not status["retrying"]
+    assert "attempt 1 of 3, tried again" in Path(tmp_path, "job", "import.log").read_text()
+
+
+def test_a_file_fails_after_three_attempts(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    items = [_file_item(server, n, MZML_A) for n in ("a.mzML", "b.mzML")]
+    order = _failing_fetch(monkeypatch, {"a.mzML": 99})
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=1)
+    assert order == ["a.mzML", "b.mzML", "a.mzML", "a.mzML"]
+    assert status["state"] == "done"
+    assert status["failed"] == {"a.mzML": "HTTP 503"}
+    assert status["errors"] == ["a.mzML: HTTP 503"]
+    assert [e["name"] for e in status["imported"]] == ["b.mzML"]
+    assert status["done_items"] == 2
+
+
+def test_a_failed_archive_publishes_none_of_its_members(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    data = tar_bytes({"a.mzML": MZML_A, "b.mzML.gz": b"not gzip"})
+    items = [{**_file_item(server, "set.tar", data), "kind": "archive", "target": "*"}]
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=1)
+    assert list(status["failed"]) == ["set.tar"]
+    assert not status["imported"]
+    # Three attempts, and no copy of the member that unpacked fine
+    assert sorted(p.name for p in Path(t["mzML-files"]["dir"]).glob("a*")) == []
+
+
+def test_an_unexpected_error_fails_the_item_and_ends_the_import(tmp_path, server, monkeypatch):
+    t = targets(tmp_path)
+    items = [_file_item(server, n, MZML_A) for n in ("a.mzML", "b.mzML")]
+
+    def boom(self, item, attempt=1):
+        if item["name"] == "a.mzML":
+            raise OSError("import.log is read-only")
+        return original(self, item, attempt)
+
+    original = job._Job.run_item
+    monkeypatch.setattr(job._Job, "run_item", boom)
+    status = job.run_import(str(Path(tmp_path, "job")), items, t, guard=False, parallel=2)
+    assert status["failed"] == {"a.mzML": "import.log is read-only"}
+    assert [e["name"] for e in status["imported"]] == ["b.mzML"]
+
+
+def test_a_folder_changed_while_a_file_downloads_is_kept(tmp_path, server):
+    from src.workflow.InputFolders import load_folders, save_folders
+
+    t = targets(tmp_path, None)
+    for target in t.values():
+        target["dir"] = str(Path(tmp_path, "wf", "input-files", Path(target["dir"]).name))
+    items = [{**_file_item(server, "a.mzML", MZML_A), "dest_name": "a.mzML"}]
+    save_folders(Path(tmp_path, "wf"), "mzML-files", {"a.mzML": "Control"})
+    status = job.run_import(str(Path(tmp_path, "wf", "link-import")), items, t,
+                            guard=False, folder="PXD000001")
+    assert status["state"] == "done", status["errors"]
+    assert load_folders(Path(tmp_path, "wf"), "mzML-files") == {"a.mzML": "Control"}
+
+
+def test_imported_files_are_put_in_the_folder_of_the_dataset(tmp_path, server):
+    from src.workflow.InputFolders import load_folders, save_folders
+
+    t = targets(tmp_path, None)
+    for target in t.values():
+        target["dir"] = str(Path(tmp_path, "wf", "input-files", Path(target["dir"]).name))
+    save_folders(Path(tmp_path, "wf"), "mzML-files", {"mine.mzML": "Own"})
+    items = [_file_item(server, "a.mzML", MZML_A),
+             {**_file_item(server, "set.tar", tar_bytes({"b.mzML": MZML_A})),
+              "kind": "archive"}]
+    job_dir = Path(tmp_path, "wf", "link-import")
+    status = job.run_import(str(job_dir), items, t, guard=False, folder="PXD000001")
+    assert status["state"] == "done", status["errors"]
+    assert load_folders(Path(tmp_path, "wf"), "mzML-files") == {
+        "a.mzML": "PXD000001", "b.mzML": "PXD000001", "mine.mzML": "Own"}
+
+
+def test_start_import_files_the_named_files_before_they_arrive(tmp_path, monkeypatch):
+    from src.workflow.InputFolders import load_folders
+
+    monkeypatch.setattr(job.multiprocessing, "Process", lambda **kw: type(
+        "P", (), {"start": lambda self: None})())
+    t = targets(tmp_path)
+    for target in t.values():
+        target["dir"] = str(Path(tmp_path, "wf", "input-files", Path(target["dir"]).name))
+    items = [{"id": "x", "name": "a.mzML", "path": "a.mzML", "kind": "file", "size": 1,
+              "target": "mzML-files", "files": []}]
+    job_dir = Path(tmp_path, "wf", "link-import")
+    job.start_import(job_dir, items, t, guard=False, folder="PXD000001")
+    assert load_folders(Path(tmp_path, "wf"), "mzML-files") == {"a.mzML": "PXD000001"}
+    request = json.loads(Path(job_dir, "request.json").read_text())
+    assert request["folder"] == "PXD000001"
+
+
+def test_import_from_a_link_without_a_dataset_adds_no_folder(tmp_path, server):
+    from src.workflow.InputFolders import folders_path
+
+    t = targets(tmp_path)
+    items = [_file_item(server, "a.mzML", MZML_A)]
+    job.run_import(str(Path(tmp_path, "link-import")), items, t, guard=False)
+    assert not folders_path(tmp_path).exists()
+
+
 def example_files(tmp_path, *names):
     """Example files as the upload widget keeps them: sources plus copies in the folder."""
     source_dir = Path(tmp_path, "example-data")
@@ -804,6 +936,54 @@ def test_pride_example_comes_from_settings(monkeypatch):
     assert ui.pride_example() == "PXD000001"
     monkeypatch.setattr(ui, "settings", lambda: {"pride_example": "PXD078120"})
     assert ui.pride_example() == "PXD078120"
+
+
+def test_pride_tab_opens_with_the_example_accession_filled_in(tmp_path):
+    from streamlit.testing.v1 import AppTest
+
+    def page(workflow_dir):
+        import streamlit as st
+        from src.data_import import ui
+        st.session_state["settings"] = {"data_import": {"enabled": True,
+                                                         "pride_example": "PXD078120"}}
+        ui.link_import_section(workflow_dir, {"ms": {"name": "MS data", "file_types": ["mzML"],
+                                                     "dir": workflow_dir, "fallback": []}},
+                               source=ui.PRIDE)
+
+    at = AppTest.from_function(page, args=(str(tmp_path),)).run()
+    assert not at.exception
+    assert at.text_input[0].value == "PXD078120"
+
+
+def _items(*specs):
+    return [{"id": str(n), "name": name, "path": name, "kind": kind, "size": 1, "files": []}
+            for n, (name, kind) in enumerate(specs)]
+
+
+def test_ticked_files_go_to_their_listed_upload(monkeypatch):
+    from src.data_import import ui
+    items = _items(("a.mzML", "file"), ("db.fasta", "file"), ("x.zip", "archive"), ("y.txt", "file"))
+    goes = ["MS data", "Database", ui.UNPACK, ui.SKIP]
+    names = {"ms": "MS data", "db": "Database"}
+    monkeypatch.setattr(ui.st, "selectbox", lambda *a, **k: "As listed")
+    chosen = ui._destination_override(items, [0, 1, 2, 3], goes, names,
+                                      {v: k for k, v in names.items()}, "p", "l")
+    assert [(c["name"], c["target"]) for c in chosen] == [
+        ("a.mzML", "ms"), ("db.fasta", "db"), ("x.zip", "*")]
+
+
+def test_ticked_files_can_all_go_to_another_upload(monkeypatch):
+    from src.data_import import ui
+    items = _items(("a.mzML", "file"), ("x.zip", "archive"))
+    names = {"ms": "MS data", "db": "Database"}
+    monkeypatch.setattr(ui.st, "selectbox", lambda *a, **k: "Database")
+    chosen = ui._destination_override(items, [0, 1], ["MS data", ui.UNPACK], names,
+                                      {v: k for k, v in names.items()}, "p", "l")
+    assert [c["target"] for c in chosen] == ["db", "db"]
+    monkeypatch.setattr(ui.st, "selectbox", lambda *a, **k: ui.UNPACK)
+    chosen = ui._destination_override(items, [0, 1], ["MS data", ui.UNPACK], names,
+                                      {v: k for k, v in names.items()}, "p", "l")
+    assert [c["target"] for c in chosen] == ["ms", "*"]
 
 
 # ---------------------------------------------------------------------------

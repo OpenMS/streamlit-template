@@ -7,6 +7,15 @@ toolbarMode = "minimal"
 
 [global]
 developmentMode = false
+# How many script runs the browser keeps a large element it has not been sent
+# again (default 2). Fragments that refresh themselves (`st.fragment(run_every=...)`:
+# the Run page, the sync panels, panels that wait for a download) count as runs,
+# so with the default an element drawn by the last full run is forgotten while
+# the browser's list of what it holds is still on its way to the server. The
+# next full run then names that element by its hash only, and the page shows
+# "Connection error: Cached ForwardMsg MISS". Keeping elements for 50 runs
+# closes that gap.
+maxCachedMessageAge = 50
 
 [secrets]
 # Kubernetes mounts the optional `streamlit-secrets` Secret at /app/admin-secrets/;

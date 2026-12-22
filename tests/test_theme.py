@@ -93,3 +93,10 @@ def test_every_menu_page_sets_up_the_theme():
     for page in re.findall(r'Path\("content", "([^"]+\.py)"\)', app):
         source = (ROOT / "content" / page).read_text(encoding="utf-8")
         assert "page_setup(" in source, page
+
+
+def test_insight_views_are_not_dimmed_while_stale():
+    """A click reruns the script; an Insight view updates itself, so Streamlit's
+    stale dimming would only make it flicker."""
+    css = Path("src/common/theme.css").read_text()
+    assert '[data-stale="true"]:has(> iframe[title*="openms_insight"])' in css

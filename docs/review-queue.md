@@ -7,19 +7,35 @@ risk and lets GitHub merge the low-risk class once the required checks pass.
 
 | Class | Examples | Who merges |
 |---|---|---|
-| Automatic | dependabot patch/minor; a template-sync PR without any conflict | GitHub auto-merge, after the required checks pass |
+| Automatic | dependabot pip updates of any size, GitHub Actions patch/minor; a template-sync PR without any conflict | GitHub auto-merge, after the required checks pass |
+| Closed | in an app, a dependabot PR that changes only template-owned files | the Auto-merge workflow; the update comes with the template sync |
 | Light review | template-sync PR with resolved app-owned conflicts; `app.yaml`, presets, skills, docs | one reviewer, scoped to the diff |
 | Full review | `src/workflow/`, `.github/`, `k8s/`, `docker/`, Dockerfiles (`.github/CODEOWNERS`) | the code owner, plus one workflow run on example data |
 
 ## What is automated
 
-- `.github/workflows/auto-merge.yml` sets dependabot patch and minor PRs to
-  auto-merge (squash). Major updates wait for a human.
+- `.github/workflows/auto-merge.yml` handles dependabot PRs:
+  - **In an app**, a PR whose files are all template-owned (not in
+    `sync.app_owned` of `app.yaml`; `requirements.txt` and `.github/` are
+    template-owned) is closed with a comment linking the template's PR for the
+    same update. The update reaches the app with the template sync; merging it
+    in the app would make that sync conflict. An app's own dependencies go in a
+    file it owns, so their updates stay in the app.
+  - **pip** updates of any size, major ones too, are set to auto-merge
+    (squash). A major update means code changes are needed only when the
+    required checks fail; then the PR waits for a person.
+  - **GitHub Actions** updates are grouped into patch/minor (auto-merge) and
+    major (a person reviews, since a new major can change inputs or runtimes
+    the checks do not cover).
+- `.github/dependabot.yml` raises a `>=` lower bound only when the new version
+  no longer satisfies it (`increase-if-necessary`), and ignores versions
+  Streamlit does not allow (`cachetools`, `pillow`, `watchdog` at their next
+  major); drop an `ignore` entry when a Streamlit upgrade lifts the cap.
 - `.github/workflows/template-sync.yml` sets a sync PR without any conflict to
   auto-merge with a **merge commit** (never squash, or the next sync conflicts
   on the same lines). A sync that resolved app-owned conflicts is left for a
   review. `sync.auto_merge: false` in `app.yaml` turns this off for an app.
-- Both enable auto-merge only when the default branch has **required status
+- Both workflows enable auto-merge only when the default branch has **required status
   checks**. Without them GitHub would merge before any test ran, so they log a
   notice and leave the PR alone.
 - `.github/CODEOWNERS` requests the owner's review on full-review paths.

@@ -1,7 +1,7 @@
 {
     "app-name": "OpenMS WebApp Template",
     "github-user": "OpenMS",
-    "version": "2.3.1",
+    "version": "2.6.0",
     "repository-name": "streamlit-template",
     "legal_links": {
         "impressum": "https://openms.de/impressum",
@@ -20,10 +20,14 @@
         "matomo": {
             "enabled": true,
             "url": "https://cdn.matomo.cloud/openms.matomo.cloud",
-            "tag": "yDGK8bfY"
+            "tag": "yDGK8bfY",
+            "track_downloads": true
         }
     },
     "contributors": {
+        "enabled": true
+    },
+    "captcha": {
         "enabled": true
     },
     "online_deployment": false,
@@ -60,6 +64,12 @@
         "local": "auto",
         "online": "auto"
     },
+    "preload": [
+        "polars",
+        "pandas",
+        "pyopenms",
+        "openms_insight"
+    ],
     "data_import": {
         "enabled": true,
         "max_download_gb_online": 50,

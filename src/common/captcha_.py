@@ -2,7 +2,6 @@ import streamlit as st
 import streamlit.components.v1 as st_components
 
 from streamlit.source_util import page_icon_and_name
-from captcha.image import ImageCaptcha
 from pathlib import Path
 
 import hashlib
@@ -186,6 +185,84 @@ height = 180
 
 
 # define the function for the captcha control
+_OFF = {"0", "false", "no", "off"}
+
+
+def captcha_enabled(settings: dict | None = None, environ=None) -> bool:
+    """Whether this deployment asks visitors for the captcha.
+
+    On by default. ``"captcha": {"enabled": false}`` in settings.json turns it
+    off for a build, and the environment variable ``CAPTCHA_ENABLED`` (``false``,
+    ``0``, ``no`` or ``off``; anything else means on) overrides the setting per
+    deployment, so one instance of an image (a demo site) can run without it
+    while every other instance keeps it. It turns off the whole deployment's
+    captcha, for every visitor alike; the consent banner stays.
+    """
+    environ = os.environ if environ is None else environ
+    value = environ.get("CAPTCHA_ENABLED")
+    if value is not None and value.strip() != "":
+        return value.strip().lower() not in _OFF
+    captcha = (settings or {}).get("captcha") or {}
+    return bool(captcha.get("enabled", True))
+
+
+def tracking_services(settings: dict) -> dict:
+    """The analytics services this deployment asks the visitor's consent for.
+
+    Online only: a local app (the desktop app among them) tracks nothing.
+    Returns the keyword arguments of the consent banner, all False when no
+    service is enabled.
+    """
+    analytics = (settings or {}).get("analytics") or {}
+    online = bool((settings or {}).get("online_deployment"))
+
+    def enabled(name: str) -> bool:
+        return online and bool((analytics.get(name) or {}).get("enabled"))
+
+    return {
+        "google_analytics": enabled("google-analytics"),
+        "piwik_pro": enabled("piwik-pro"),
+        "matomo": enabled("matomo"),
+    }
+
+
+def consent_control(privacy_policy_url: str = "", block: bool = True) -> None:
+    """Ask an online visitor for tracking consent, once per session.
+
+    Called by page_setup() on every page, whether or not the page asks for the
+    captcha, so the visitor is asked on the first page they open (usually the
+    front page) and their choice holds for the session. Nothing is tracked
+    before they answer, and only the services they accept afterwards
+    (page_setup() reads ``tracking_consent``). Returns at once in the local
+    app, when no analytics service is enabled, or once the visitor answered.
+
+    ``block=True`` stops the page until the visitor answers (the analysis
+    pages, which then ask for the captcha). With ``block=False`` the banner is
+    shown and the page is drawn below it, so a page that only explains the app
+    stays usable when the banner cannot load (its script blocked or its server
+    unreachable); the answer reruns the page once it comes.
+    """
+    services = tracking_services(st.session_state.settings)
+    if not any(services.values()):
+        return
+    if st.session_state.get("tracking_consent") is not None:
+        return
+    consent_component = st_components.declare_component(
+        "gdpr_consent", path=Path("gdpr_consent")
+    )
+    with st.spinner():
+        # Ask for consent
+        st.session_state.tracking_consent = consent_component(
+            **services, privacy_policy=privacy_policy_url
+        )
+    if st.session_state.tracking_consent is not None:
+        # Consent choice was made
+        st.rerun()
+    if block:
+        # No response by user yet
+        st.stop()
+
+
 def captcha_control(privacy_policy_url: str = ""):
     """
     Control and verification of a CAPTCHA to ensure the user is not a robot.
@@ -206,29 +283,18 @@ def captcha_control(privacy_policy_url: str = ""):
     Returns:
         None
     """
+    # The tracking consent comes first and does not depend on the captcha;
+    # page_setup() asks for it on every page, this keeps callers of
+    # captcha_control() alone asking for it too.
+    consent_control(privacy_policy_url=privacy_policy_url)
+
     # control if the captcha is correct
     if "controllo" not in st.session_state or st.session_state["controllo"] == False:
         
-        # Check if consent for tracking was given
-        ga = st.session_state.settings['analytics']['google-analytics']['enabled']
-        pp = st.session_state.settings['analytics']['piwik-pro']['enabled']
-        mt = st.session_state.settings['analytics']['matomo']['enabled']
-        if (ga or pp or mt) and (st.session_state.tracking_consent is None):
-            consent_component = st_components.declare_component("gdpr_consent", path=Path("gdpr_consent"))
-            with st.spinner():
-                # Ask for consent
-                st.session_state.tracking_consent = consent_component(
-                    google_analytics=ga,
-                    piwik_pro=pp,
-                    matomo=mt,
-                    privacy_policy=privacy_policy_url,
-                )
-                if st.session_state.tracking_consent is None:
-                    # No response by user yet
-                    st.stop()
-                else:
-                    # Consent choice was made
-                    st.rerun()
+        if not captcha_enabled(st.session_state.settings):
+            # This deployment runs without a captcha (settings or CAPTCHA_ENABLED)
+            st.session_state["controllo"] = True
+            return
 
         st.title("Make sure you are not a robot🤖")
 
@@ -247,6 +313,10 @@ def captcha_control(privacy_policy_url: str = ""):
             st.info(
                 "Please enter the captcha as text. Note: If your captcha is not accepted, you might need to disable your ad blocker."
             )
+            # Only for a captcha that is shown: importing it took 0.4 to 1 s of
+            # every first page, local apps included, which never show one
+            from captcha.image import ImageCaptcha
+
             image = ImageCaptcha(width=width, height=height)
             data = image.generate(st.session_state["Captcha"])
             st.image(data)

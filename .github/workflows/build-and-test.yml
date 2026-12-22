@@ -2,9 +2,10 @@ name: Build and Test
 
 on:
   pull_request:
-    branches: [main]
+    # An app whose default branch is develop (FLASHApp) builds there too.
+    branches: [main, develop]
   push:
-    branches: [main]
+    branches: [main, develop]
     # `v1.2` and app-prefixed release tags such as `OpenDDA-1.3` or
     # `FLASHApp-1.1.0` both publish versioned images (`<tag>-full`, ...).
     tags: ['v*', '*-[0-9]+.[0-9]*']
@@ -15,11 +16,23 @@ on:
         required: false
         default: ''
         type: string
+  # build-desktop-app.yaml calls this for a release once its installers are
+  # uploaded, so the release's images bundle its Windows installer (see the
+  # `images` job: the tag push itself then builds nothing).
+  workflow_call:
+    inputs:
+      openms_branch:
+        description: 'OpenMS branch or tag for the full images. Empty: the Dockerfile default.'
+        required: false
+        default: ''
+        type: string
 
 # A newer push to a PR cancels its running checks. Pushes to main queue, and
 # GitHub keeps only the newest waiting run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # `build-and-test` in the group: called from build-desktop-app.yaml,
+  # github.workflow names the caller, whose own group must not be this one.
+  group: ${{ github.workflow }}-build-and-test-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -41,6 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Lists a pull request's files for `ci.pr_images_always: false`.
+      pull-requests: read
     outputs:
       list: ${{ steps.images.outputs.list }}
       kind: ${{ steps.images.outputs.kind }}
@@ -48,7 +63,7 @@ jobs:
       apptainer: ${{ steps.images.outputs.apptainer }}
       kind_tests: ${{ steps.images.outputs.kind_tests }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check app.yaml against the repository
         # The same check ci.yml runs, here as well because every build and
@@ -62,6 +77,11 @@ jobs:
 
       - name: Read deploy.images from app.yaml
         id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFERRABLE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           all='["full-amd64","simple-amd64","full-arm64","simple-arm64"]'
@@ -90,6 +110,41 @@ jobs:
             [ "$(yq '.ci.apptainer' app.yaml | tr '[:upper:]' '[:lower:]')" = false ] && apptainer_tests=false
           fi
           echo "kind tests: $kind_tests, Apptainer: $apptainer_tests"
+          # `ci.pr_images_always: false` builds and tests the images of a pull
+          # request only when it changes a file that goes into an image or
+          # into how it is built and deployed. Pushes, tags and manual runs
+          # build as before, so `latest` and releases are unchanged.
+          if [ "$EVENT" = pull_request ] && [ -f app.yaml ] &&
+             [ "$(yq '.ci.pr_images_always' app.yaml | tr '[:upper:]' '[:lower:]')" = false ]; then
+            page=1; files=""
+            while :; do
+              # A renamed file counts by its old name too (previous_filename)
+              batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100&page=$page")
+              count=$(jq 'length' <<< "$batch")
+              [ "$count" -eq 0 ] && break
+              files="$files$(jq -r '.[] | .filename, (.previous_filename // empty)' <<< "$batch")"$'\n'
+              [ "$count" -lt 100 ] && break
+              page=$((page + 1))
+            done
+            relevant=$(grep -E '^(Dockerfile[^/]*|docker/.*|docker-compose\.ya?ml|requirements[^/]*\.txt|conda-requirements\.txt|k8s/.*|app\.yaml|settings\.json|app\.py|\.streamlit/.*|static/.*|hooks/.*|entrypoint\.sh|clean-up-workspaces\.py|\.github/workflows/(build-and-test|build-image)\.yml|\.github/scripts/(ci-assertions|fetch-helm-charts)\.sh)$' <<< "$files" || true)
+            if [ -z "$relevant" ]; then
+              echo "This pull request changes no Dockerfile, requirements, deployment or image build file, so no image is built or tested (ci.pr_images_always: false in app.yaml)." | tee -a "$GITHUB_STEP_SUMMARY"
+              list='[]'; kind_tests=false; apptainer_tests=false
+            else
+              echo "Image files changed:"; echo "$relevant"
+            fi
+          fi
+          # The push of a release's tag builds nothing when the app builds
+          # desktop installers: build-desktop-app.yaml builds this release's
+          # images once its installers are uploaded, so they bundle the
+          # release's own Windows installer instead of the previous one. A tag
+          # without a published release builds here as before.
+          if [ "$DEFERRABLE" = true ] &&
+             { [ ! -f app.yaml ] || [ "$(yq -o=json -I=0 '.deploy.desktop' app.yaml)" != "[]" ]; } &&
+             [ "$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "Release $GITHUB_REF_NAME: its images are built by build-desktop-app.yaml after its installers." | tee -a "$GITHUB_STEP_SUMMARY"
+            list='[]'; kind_tests=false; apptainer_tests=false
+          fi
           {
             echo "list=$list"
             echo "kind=$(jq -c 'map(split("-") | {variant: .[0], arch: .[1], runner: (if .[1] == "arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)})' <<< "$list")"
@@ -105,7 +160,7 @@ jobs:
   lint-manifests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install kubeconform
         run: |
@@ -118,7 +173,7 @@ jobs:
         # Unpinned, setup-kubectl@v3 resolves `latest` from the frozen legacy
         # GCS bucket - kubectl v1.31.0, kustomize 5.4.2 - and the static gates
         # then validate output the kind clusters never see.
-        uses: azure/setup-kubectl@v3
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
           version: v1.35.0
 
@@ -139,7 +194,7 @@ jobs:
         # render with no metadata.namespace - contradicting the namespace both
         # storage roots set, and landing the CSI drivers in `default` for
         # anyone using the documented `kustomize | kubectl apply -f -` pipe.
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v3.21.4
@@ -251,6 +306,12 @@ jobs:
           echo "CI worker sized down to:"
           echo "$CI_RES"
 
+      - name: Fetch the Helm charts
+        # With retries, before anything renders: kustomize downloads a chart
+        # once and without retrying, and a single failed GitHub download
+        # turned this job red. It uses a chart already in charts/ instead.
+        run: .github/scripts/fetch-helm-charts.sh k8s/ci-storage k8s/storage-s3
+
       - name: Validate the storage roots
         # Both: k8s/ci-storage/ (the Ganesha stand-in the kind jobs apply)
         # and the optional S3 tier k8s/storage-s3/ (JuiceFS). The production
@@ -300,7 +361,7 @@ jobs:
     # not collide.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install kubectl
         # Pinned to the version helm/kind-action installs in the kind jobs, so
@@ -308,7 +369,7 @@ jobs:
         # Unpinned, setup-kubectl@v3 resolves `latest` from the frozen legacy
         # GCS bucket - kubectl v1.31.0, kustomize 5.4.2 - and the static gates
         # then validate output the kind clusters never see.
-        uses: azure/setup-kubectl@v3
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:
           version: v1.35.0
 
@@ -329,7 +390,7 @@ jobs:
         # render with no metadata.namespace - contradicting the namespace both
         # storage roots set, and landing the CSI drivers in `default` for
         # anyone using the documented `kustomize | kubectl apply -f -` pipe.
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v3.21.4
@@ -351,6 +412,12 @@ jobs:
           bash -n .github/scripts/ci-assertions.sh
           shellcheck --version | sed -n '2p'
           shellcheck -S error .github/scripts/ci-assertions.sh
+
+      - name: Fetch the Helm charts
+        # With retries, before anything renders: kustomize downloads a chart
+        # once and without retrying, and a single failed GitHub download
+        # turned this job red. It uses a chart already in charts/ instead.
+        run: .github/scripts/fetch-helm-charts.sh k8s/ci-storage
 
       - name: Assert the storage class contract
         # The workspace PVC, the production Manila StorageClass and the CI
@@ -510,6 +577,7 @@ jobs:
       always() && !cancelled()
       && github.event_name != 'pull_request' && (inputs.openms_branch || '') == ''
       && needs.images.result == 'success'
+      && needs.images.outputs.manifest != '[]'
       && (needs.build-full-amd64.result == 'success' || !contains(fromJSON(needs.images.outputs.list), 'full-amd64'))
       && (needs.build-simple-amd64.result == 'success' || !contains(fromJSON(needs.images.outputs.list), 'simple-amd64'))
       && (needs.build-full-arm64.result == 'success' || !contains(fromJSON(needs.images.outputs.list), 'full-arm64'))
@@ -529,7 +597,7 @@ jobs:
         run: echo "IMAGE_NAME_LC=${IMAGE_NAME,,}" >> "$GITHUB_ENV"
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -537,7 +605,7 @@ jobs:
 
       - name: Compute manifest tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           # No automatic `latest`: on a tag push metadata-action would add a
@@ -552,7 +620,7 @@ jobs:
             type=ref,event=branch,suffix=-${{ matrix.variant }}
             type=ref,event=tag,suffix=-${{ matrix.variant }}
             type=sha,prefix=,suffix=-${{ matrix.variant }}
-            type=raw,value=latest,enable=${{ matrix.variant == 'full' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ matrix.variant == 'full' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Create and push multi-arch manifests
         # Iterate over manifest tags (newline-separated from metadata-action)
@@ -620,7 +688,7 @@ jobs:
       matrix:
         variant: ${{ fromJSON(needs.images.outputs.apptainer) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Free disk space
         # ubuntu-latest has ~14 GB free; the full image (5-8 GB) plus kind
@@ -647,7 +715,7 @@ jobs:
           df -h
 
       - name: Download image artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-amd64-image
           path: /tmp
@@ -670,7 +738,7 @@ jobs:
 
       - name: Download image artifact again
         if: steps.archive.outputs.ok == 'false'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-amd64-image
           path: /tmp
@@ -680,13 +748,15 @@ jobs:
         run: tar -tf /tmp/image.tar >/dev/null
 
       - name: Install apptainer
-        uses: eWaterCycle/setup-apptainer@v2
+        uses: eWaterCycle/setup-apptainer@95b5c781df5f72fd2271cc3cff06904a09d2a087 # v3.0.0
         with:
           apptainer-version: 1.3.4
 
       - name: Build SIF from docker-archive
         run: |
-          sudo apptainer build /tmp/openms.sif docker-archive:///tmp/image.tar
+          # setup-apptainer v3 puts apptainer in the tool cache, which sudo's
+          # secure_path does not include, so call it by its full path.
+          sudo "$(command -v apptainer)" build /tmp/openms.sif docker-archive:///tmp/image.tar
           sudo chmod a+r /tmp/openms.sif
 
       - name: Prepare host bind dirs (mountpoint contract)
@@ -833,7 +903,7 @@ jobs:
 
       - name: Upload validated SIF artifact (push events only)
         if: success() && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-sif
           path: /tmp/openms.sif
@@ -861,19 +931,19 @@ jobs:
         variant: ${{ fromJSON(needs.images.outputs.apptainer) }}
     steps:
       - name: Download validated SIF artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-sif
           path: /tmp
 
       - name: Install apptainer
-        uses: eWaterCycle/setup-apptainer@v2
+        uses: eWaterCycle/setup-apptainer@95b5c781df5f72fd2271cc3cff06904a09d2a087 # v3.0.0
         with:
           apptainer-version: 1.3.4
 
       - name: Compute SIF tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/sif
           # No automatic `latest`: on a tag push metadata-action would add a
@@ -885,18 +955,19 @@ jobs:
             type=ref,event=branch,suffix=-${{ matrix.variant }}
             type=ref,event=tag,suffix=-${{ matrix.variant }}
             type=sha,prefix=,suffix=-${{ matrix.variant }}
-            type=raw,value=latest,enable=${{ matrix.variant == 'full' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ matrix.variant == 'full' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Log in to GHCR for ORAS push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
           # apptainer reads its auth from ~/.apptainer/remote.yaml, NOT from
           # ~/.docker/config.json — so docker/login-action won't work here.
           # Login and push must both run as the runner user (no sudo) so they
           # share the same $HOME and therefore the same auth file.
           echo "$GHCR_TOKEN" | apptainer registry login \
-            --username "${{ github.actor }}" \
+            --username "$GHCR_USER" \
             --password-stdin \
             oras://ghcr.io
 
@@ -950,7 +1021,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.images.outputs.kind) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read the storage namespace
         # The namespace of the CI NFS server, read from k8s/ci-storage/ rather
@@ -994,7 +1065,7 @@ jobs:
 
       - name: Download image artifact
         id: download-image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-${{ matrix.arch }}-image
           path: /tmp
@@ -1017,7 +1088,7 @@ jobs:
 
       - name: Download image artifact again
         if: steps.archive.outputs.ok == 'false'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-${{ matrix.arch }}-image
           path: /tmp
@@ -1038,7 +1109,7 @@ jobs:
           exit 1
 
       - name: Create kind cluster
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           # Pinned to what the action picks today. kubectl_version must stay
           # equal to the `Install kubectl` pin above, or the static jobs and
@@ -1110,7 +1181,7 @@ jobs:
         # render with no metadata.namespace - contradicting the namespace both
         # storage roots set, and landing the CSI drivers in `default` for
         # anyone using the documented `kustomize | kubectl apply -f -` pipe.
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v3.21.4
@@ -1707,7 +1778,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.images.outputs.kind) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read the storage namespace
         # The namespace of the CI NFS server, read from k8s/ci-storage/ rather
@@ -1751,7 +1822,7 @@ jobs:
 
       - name: Download image artifact
         id: download-image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-${{ matrix.arch }}-image
           path: /tmp
@@ -1774,7 +1845,7 @@ jobs:
 
       - name: Download image artifact again
         if: steps.archive.outputs.ok == 'false'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openms-streamlit-${{ matrix.variant }}-${{ matrix.arch }}-image
           path: /tmp
@@ -1795,7 +1866,7 @@ jobs:
           exit 1
 
       - name: Create kind cluster
-        uses: helm/kind-action@v1
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           # Keep in lockstep with the nginx job and the `Install kubectl` pins.
           version: v0.31.0
@@ -1822,7 +1893,7 @@ jobs:
         # for the same reason - see the long note on the first of them. This one
         # also drives `helm install traefik` below; chart 41.x declares a
         # `Helm v3.9.0+` prerequisite, which v3.21.4 clears comfortably.
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           # renovate: datasource=github-releases depName=helm/helm
           version: v3.21.4
