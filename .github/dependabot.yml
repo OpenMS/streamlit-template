@@ -22,18 +22,46 @@ updates:
     # to be proposed. Security updates are not delayed.
     cooldown:
       default-days: 5
-    # Versions Streamlit itself does not allow (streamlit 1.54: cachetools<7,
-    # pandas<3, pillow<13, watchdog<7). A PR for them can never install; drop an entry
-    # when a Streamlit upgrade lifts the cap.
+    # Versions the pinned Streamlit does not allow. A PR for them could never
+    # install, so they are left out until a Streamlit update lifts the cap.
+    # tests/test_dependabot_caps.py checks this list against Streamlit's own
+    # requirements, so a Streamlit update that moves a cap fails until the list
+    # follows; docs/review-queue.md ("Blocked updates") keeps the log.
     ignore:
-      - dependency-name: "cachetools"
+      - dependency-name: "altair"
         versions: [">=7"]
-      - dependency-name: "pandas"
+      - dependency-name: "anyio"
+        versions: [">=5"]
+      - dependency-name: "click"
+        versions: [">=9"]
+      - dependency-name: "itsdangerous"
         versions: [">=3"]
+      - dependency-name: "numpy"
+        versions: [">=3"]
+      - dependency-name: "pandas"
+        versions: [">=4"]
       - dependency-name: "pillow"
-        versions: [">=13"]
+        versions: [">=14"]
+      - dependency-name: "protobuf"
+        versions: [">=8"]
+      - dependency-name: "pyarrow"
+        versions: [">=27"]
+      - dependency-name: "pydeck"
+        versions: [">=1"]
+      - dependency-name: "python-multipart"
+        versions: [">=1"]
+      - dependency-name: "requests"
+        versions: [">=3"]
+      - dependency-name: "starlette"
+        versions: [">=2"]
+      - dependency-name: "typing-extensions"
+        versions: [">=5"]
+      - dependency-name: "uvicorn"
+        versions: [">=1"]
       - dependency-name: "watchdog"
-        versions: [">=7"]
+        versions: [">=8"]
+      - dependency-name: "websockets"
+        versions: [">=18"]
     open-pull-requests-limit: 5
   - package-ecosystem: "github-actions"
     directory: "/"
