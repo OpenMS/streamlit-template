@@ -72,11 +72,20 @@ read this table: update it by hand together with the ignore list.
 | watchdog | 6.0.0 | 8 | streamlit 1.68.0 |
 | websockets | 17.4 | 18 | streamlit 1.68.0 |
 
-**Blocked by something else.** Checked again when the blocker named here moves.
+**Blocked by something else.** Checked again when the blocker named here
+moves. None at the moment; list one as
+`| Package | Pinned | Blocked from | Blocked by |`.
 
-| Package | Pinned | Blocked from | Blocked by |
-|---|---|---|---|
-| contourpy | 1.3.1 | 1.4.0 | needs Python 3.12; CI, the images and the desktop apps run 3.11 |
+**Python.** Dependabot does not update Python itself. The app's Python is the
+minor version in `.python-version` (app-owned; the template has 3.12), which
+CI, the Docker images and the desktop apps read. Every Tuesday
+`python-release.yml` tries the newer stable Pythons with uv, newest first, and
+opens one `python-release` PR moving `.python-version` to the newest one the
+app's requirements install on from wheels. The run's summary and the PR list
+the newer versions that do not install yet and the package that blocks each.
+An app that has to stay on its Python (one of its pins has no wheel for a
+newer one) sets `ci.python_release: false` in app.yaml and says why in its
+`.python-version` commit.
 
 ## One-time setup per repository
 

@@ -66,7 +66,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version-file: .python-version
 
       - name: Read the template source from app.yaml
         run: |
@@ -141,7 +141,8 @@ jobs:
                      "presets.json", "parameter-names.json", "contributors.json", "README.md", "content/*",
                      "src/Workflow.py",
                      "src/python-tools/*", "example-data/*", "assets/*", "k8s/overlays/*",
-                     "requirements-app.txt", "requirements-nodeps.txt"]
+                     "requirements-app.txt", "requirements-nodeps.txt",
+                     ".python-version"]
           spec = yaml.safe_load(open("/tmp/app.yaml", encoding="utf-8")) or {}
           sync = spec.get("sync") or {}
           # An explicit empty list means the app owns nothing; the default
