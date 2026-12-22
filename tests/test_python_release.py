@@ -1,6 +1,7 @@
 """Tests for .github/scripts/python_release.py (no network, no uv)."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -31,8 +32,16 @@ def test_stable_minors_newest_first_without_prereleases():
 
 def test_template_python_version_is_a_minor_version():
     text = (SCRIPT.parents[2] / ".python-version").read_text()
-    assert pr.parse_minor(text) == (3, 12)
-    assert text.strip().count(".") == 1  # a minor version, so the newest patch is used
+    # An app keeps its own Python and python-release.yml moves it, so only
+    # the form is fixed here: a minor version, so the newest patch is used.
+    assert re.fullmatch(r"3\.\d+", text.strip())
+    major, minor = pr.parse_minor(text)
+    assert (major, minor) >= (3, 11)
+
+
+def test_parse_minor():
+    assert pr.parse_minor("3.12\n") == (3, 12)
+    assert pr.parse_minor(" 3.13 ") == (3, 13)
 
 
 @pytest.mark.parametrize("ok_for, status, new", [

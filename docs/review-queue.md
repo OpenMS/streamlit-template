@@ -73,8 +73,11 @@ read this table: update it by hand together with the ignore list.
 | websockets | 17.4 | 18 | streamlit 1.68.0 |
 
 **Blocked by something else.** Checked again when the blocker named here
-moves. None at the moment; list one as
-`| Package | Pinned | Blocked from | Blocked by |`.
+moves.
+
+| Package | Pinned | Blocked from | Blocked by |
+|---|---|---|---|
+| contourpy (on Python 3.11) | 1.3.1 | 1.4.0 | contourpy 1.4.0 needs Python 3.12; apps that keep 3.11 in `.python-version` get the 1.3.1 line (`; python_version < "3.12"`). Drop that line once no app is on 3.11. |
 
 **Python.** Dependabot does not update Python itself. The app's Python is the
 minor version in `.python-version` (app-owned; the template has 3.12), which
