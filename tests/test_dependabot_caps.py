@@ -4,7 +4,8 @@ Streamlit caps several of the packages pinned in requirements.txt (pandas<4,
 protobuf<8, ...). A Dependabot PR beyond such a cap can never install, so
 .github/dependabot.yml ignores those versions. This test reads Streamlit's own
 requirements, so a Streamlit update that raises, adds or drops a cap fails here
-until the ignore list (and the log in docs/review-queue.md) follows it.
+until the ignore list follows it. The table in docs/review-queue.md is not read
+here: update it by hand with the ignore list.
 """
 
 import re
@@ -39,8 +40,10 @@ def _streamlit_caps():
         if name not in pins:
             continue
         for spec in req.specifier:
-            if spec.operator in ("<", "<="):
-                caps[name] = spec.version
+            if spec.operator == "<":
+                caps[name] = f">={spec.version}"
+            elif spec.operator == "<=":
+                caps[name] = f">{spec.version}"
     return caps
 
 
@@ -50,7 +53,7 @@ def _ignored():
     ignored = {}
     for entry in pip.get("ignore", []):
         versions = entry.get("versions", [])
-        bounds = [v[2:] for v in versions if v.startswith(">=")]
+        bounds = [v for v in versions if v.startswith(">")]
         ignored[entry["dependency-name"].lower()] = bounds[0] if bounds else None
     return ignored
 
@@ -73,7 +76,7 @@ def test_every_streamlit_cap_is_ignored():
     }
     assert not missing, (
         "add or update these ignore entries in .github/dependabot.yml "
-        f"(versions: ['>=<cap>']) and the log in docs/review-queue.md: {missing}"
+        f"(versions: [<bound>]) and the table in docs/review-queue.md: {missing}"
     )
 
 
