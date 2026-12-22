@@ -51,6 +51,16 @@ In the OpenMS web application, workspaces are designed to keep your analysis org
   - In online mode, workspaces are stored temporarily and will be cleared after seven days of inactivity.
   - In local mode, workspaces are saved on your local machine, allowing for persistent storage. Workspace directory can be specified in the `settings.json`. Defaults to `..` (parent directory).
 
+## Experimental design
+
+Workflows that compare samples show an **Experimental design** table on **Describe experiment** (tab **Samples and groups**), one row per selected input file:
+- **Condition**: the group the file is compared as, for example *control* or *treated*. Files sorted into folders take their folder as condition; some workflows also read it from file names such as `ctrl_R1`, `ctrl_R2`, `drug_R1`. After you change a condition, **Take conditions from folders again** puts these suggestions back.
+- **Replicate** and **Fraction**: the biological replicate within the condition, and the fraction number (1 for unfractionated samples).
+- Cells can be edited directly or pasted from a spreadsheet. Notices below the table point out gaps, such as files without a condition, a file listed twice, or missing fractions.
+- **Import a design** fills the table from a file: an OpenMS design (`design.tsv`), an SDRF file, MaxQuant's experimental design template (`experimentalDesignTemplate.txt`), or any tab- or comma-separated table with *File* and *Condition* columns (*Replicate* and *Fraction* optional). Files are matched by name, else by name without extension, so a design listing `run.raw` applies to `run.mzML`. Files the design does not list keep their row, and files it lists that are not selected are named in a notice.
+
+The table is saved as the workflow's `experimental-design.tsv`, which the tools read when the workflow runs.
+
 ## Downloading Results
 
 You can download the results of your analyses, including data, figures and tables, directly from the application:
