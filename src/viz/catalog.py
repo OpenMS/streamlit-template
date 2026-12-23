@@ -84,6 +84,8 @@ _ENTRIES = [
      'Every peptide-spectrum match of a run with its peptide, proteins, charge, m/z, retention time, score and q-value; filters for q-value and contaminants and a search over peptides and proteins. A click picks the PSM and its spectrum.'),
     ('psm_map', 'identification', 'PSM map', 'settings',
      'Every PSM as a point at its retention time and m/z, coloured by score. A click picks the PSM in the table and the spectrum components.'),
+    ('oligomer_table', 'identification', 'Oligomeric state', 'settings',
+     'The candidate compositions of a protein complex in the selected spectrum, one row each: the copies of every subunit, the charge, where it sits in the isolation window with the adducts that explain its offset, its charge states in the full scan, how likely a wrong composition fits as well, and the structures that hold it. A click on a structure shows it.'),
     ('peptide_sequence_view', 'identification', 'Peptide sequence view', 'settings',
      'The peptide of the picked PSM with its fragment ions matched in the spectrum (b/y and other ion types, neutral losses) marked on the residues; a click on a fragment picks its peak.'),
     ('annotated_spectrum', 'identification', 'Annotated spectrum', 'settings',
