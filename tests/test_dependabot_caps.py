@@ -4,7 +4,8 @@ Streamlit caps several of the packages pinned in requirements.txt (pandas<4,
 protobuf<8, ...). A Dependabot PR beyond such a cap can never install, so
 .github/dependabot.yml ignores those versions. This test reads Streamlit's own
 requirements, so a Streamlit update that raises, adds or drops a cap fails here
-until the ignore list follows it. The table in docs/review-queue.md is not read
+until the ignore list follows it (for a package the app holds back, see below:
+only a cap rising past the app's own bound fails). The table in docs/review-queue.md is not read
 here: update it by hand with the ignore list.
 
 An app that holds packages back for its own reasons (an older NumPy for a tool
