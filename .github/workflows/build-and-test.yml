@@ -1341,8 +1341,9 @@ jobs:
           # production figure could never bind and every pod would sit Pending
           # behind it. Fail loudly if the request has gone, rather than letting
           # the rewrite no-op and take the storage path out of CI with it.
-          if ! grep -qE 'storage: [0-9]+Gi' /tmp/manifests.yaml; then
-            echo "::error::the rendered overlay has no 'storage: <N>Gi' request; the rewrite below would silently no-op"
+          # An app may give its size in Ti or T (deploy.k8s.storage), not only Gi.
+          if ! grep -qE 'storage: [0-9]+(Mi|Gi|Ti|M|G|T)$' /tmp/manifests.yaml; then
+            echo "::error::the rendered overlay has no 'storage: <N>' request; the rewrite below would silently no-op"
             exit 1
           fi
           # 1Gi, not 4Gi: nfs-provisioner statfs()es /export and refuses any
@@ -1352,7 +1353,7 @@ jobs:
           # suite writes anywhere near a gigabyte - the largest is ~60 short
           # log lines - so the headroom buys nothing and costs a 300s Bound
           # timeout whose message is about bytes.
-          sed -i -E 's|storage: [0-9]+Gi|storage: 1Gi|g' /tmp/manifests.yaml
+          sed -i -E 's/storage: [0-9]+(Mi|Gi|Ti|M|G|T)$/storage: 1Gi/' /tmp/manifests.yaml
           applied=0
           for i in 1 2 3 4 5; do
             if kubectl apply -f /tmp/manifests.yaml; then
@@ -2069,8 +2070,9 @@ jobs:
           # production figure could never bind and every pod would sit Pending
           # behind it. Fail loudly if the request has gone, rather than letting
           # the rewrite no-op and take the storage path out of CI with it.
-          if ! grep -qE 'storage: [0-9]+Gi' /tmp/manifests.yaml; then
-            echo "::error::the rendered overlay has no 'storage: <N>Gi' request; the rewrite below would silently no-op"
+          # An app may give its size in Ti or T (deploy.k8s.storage), not only Gi.
+          if ! grep -qE 'storage: [0-9]+(Mi|Gi|Ti|M|G|T)$' /tmp/manifests.yaml; then
+            echo "::error::the rendered overlay has no 'storage: <N>' request; the rewrite below would silently no-op"
             exit 1
           fi
           # 1Gi, not 4Gi: nfs-provisioner statfs()es /export and refuses any
@@ -2080,7 +2082,7 @@ jobs:
           # suite writes anywhere near a gigabyte - the largest is ~60 short
           # log lines - so the headroom buys nothing and costs a 300s Bound
           # timeout whose message is about bytes.
-          sed -i -E 's|storage: [0-9]+Gi|storage: 1Gi|g' /tmp/manifests.yaml
+          sed -i -E 's/storage: [0-9]+(Mi|Gi|Ti|M|G|T)$/storage: 1Gi/' /tmp/manifests.yaml
           applied=0
           for i in 1 2 3 4 5; do
             if kubectl apply -f /tmp/manifests.yaml; then
