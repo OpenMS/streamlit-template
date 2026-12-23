@@ -18,13 +18,15 @@ import os
 import re
 import tempfile
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 
 FOLDERS_FILE = "input-folders.json"
-# Sessions are threads of one server process: one save at a time, so two
-# sessions on one workspace do not drop each other's folders
+# Sessions are threads of one server process, an import runs in a process of
+# its own: one load, merge and store at a time across both (a thread lock and
+# a lock on a file beside the registry), so no writer drops another's folders
 _LOCK = threading.Lock()
 
 _COMPRESSION = re.compile(r"\.(gz|bz2|xz|zip)$", re.IGNORECASE)
@@ -71,6 +73,24 @@ def load_folders(workflow_dir: Union[str, Path], key: str) -> Dict[str, str]:
     return {str(f): str(d).strip() for f, d in folders.items() if str(d).strip()}
 
 
+@contextmanager
+def _locked(workflow_dir):
+    with _LOCK:
+        try:
+            import fcntl
+        except ImportError:  # Windows: the desktop app has one server process
+            yield
+            return
+        path = Path(workflow_dir, f".{FOLDERS_FILE}.lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def save_folders(workflow_dir: Union[str, Path], key: str, folders: Dict[str, str]) -> None:
     """Store the folders of upload ``key``; an empty folder name takes the file out."""
     clean = {
@@ -78,26 +98,46 @@ def save_folders(workflow_dir: Union[str, Path], key: str, folders: Dict[str, st
         for f, d in folders.items()
         if d is not None and str(d).strip()
     }
-    path = folders_path(workflow_dir)
-    with _LOCK:
+    with _locked(workflow_dir):
         data = _load_all(workflow_dir)
         if clean:
             data[key] = dict(sorted(clean.items()))
         else:
             data.pop(key, None)
-        if data:
-            # Written whole, then moved in place: a reader never sees half a file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                    json.dump(data, handle, indent=2)
-                os.replace(tmp, path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
-        elif path.exists():
-            path.unlink()
+        _store(workflow_dir, data)
+
+
+def add_to_folder(workflow_dir: Union[str, Path], key: str, names: Sequence[str],
+                  folder: str) -> None:
+    """Put the files ``names`` of upload ``key`` in ``folder``, keeping the
+    folders of the other files (an import labels the files it brings)."""
+    folder = str(folder or "").strip()
+    names = [_name(n) for n in names if n]
+    if not folder or not names:
+        return
+    with _locked(workflow_dir):
+        data = _load_all(workflow_dir)
+        current = data.get(key) if isinstance(data.get(key), dict) else {}
+        current = {**current, **{n: folder for n in names}}
+        data[key] = dict(sorted(current.items()))
+        _store(workflow_dir, data)
+
+
+def _store(workflow_dir, data: dict) -> None:
+    path = folders_path(workflow_dir)
+    if data:
+        # Written whole, then moved in place: a reader never sees half a file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    elif path.exists():
+        path.unlink()
 
 
 def rename_folder(workflow_dir, key: str, old: str, new: str) -> None:

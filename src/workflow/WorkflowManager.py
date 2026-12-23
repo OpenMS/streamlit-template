@@ -382,11 +382,16 @@ class WorkflowManager:
         selected input file, at most max_timeout (src/workflow/job_timeout.py).
         Override for a workflow whose run time follows something else.
         """
+        from src.data_import import pending
         from .job_timeout import count_input_files, job_timeout
         from .settings_io import load_settings
 
         params = self.parameter_manager.get_parameters_from_json()
-        return job_timeout(count_input_files(params), load_settings().get("queue_settings", {}))
+        downloading = pending.pending_files(self.workflow_dir)
+        return job_timeout(
+            count_input_files(params, downloading),
+            load_settings().get("queue_settings", {}),
+        )
 
     def _start_workflow_local(self) -> None:
         """Start the workflow in a separate Python process (local mode)."""
@@ -470,6 +475,12 @@ class WorkflowManager:
                 if results_dir.exists():
                     shutil.rmtree(results_dir)
                 results_dir.mkdir(parents=True)
+            # The same first step as tasks.execute_workflow: wait for the
+            # selected files an import is still downloading.
+            from src.workflow.tasks import _wait_for_downloads
+            _wait_for_downloads(
+                Path(self.workflow_dir), self.params, self.logger, self.executor
+            )
             success = self.execution()
             if success:
                 self.logger.log("WORKFLOW FINISHED")

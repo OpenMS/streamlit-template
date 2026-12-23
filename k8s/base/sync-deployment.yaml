@@ -24,6 +24,7 @@ spec:
       labels:
         component: sync
     spec:
+      automountServiceAccountToken: false
       initContainers:
         # Hands the workspace volume to the app's user (uid 1000), once. The
         # app containers run as that user, and files written while they ran

@@ -8,7 +8,7 @@ Insight component: ``Table``. Columns: ``match_id``, ``shift_id``,
 
 from __future__ import annotations
 
-from src.viz.columns import fixed
+from src.viz.columns import SCIENTIFIC, fixed
 
 
 def _number(precision: int) -> dict:
@@ -29,8 +29,11 @@ COLUMNS = [
 
 def settings(mass_shift: str = "mass_shift", noun: str = "PSMs", ascending: bool = True, **overrides) -> dict:
     """``ascending`` says whether a lower score is better (an error probability)."""
+    # An error probability reaches 1e-16, so it is shown in scientific notation
+    score = SCIENTIFIC if ascending else fixed(2)
+    columns = [{**c, **score} if c["field"] == "score" else c for c in COLUMNS]
     return dict(
-        column_definitions=COLUMNS, filters={mass_shift: "shift_id"}, index_field="match_id",
+        column_definitions=columns, filters={mass_shift: "shift_id"}, index_field="match_id",
         title=f"{noun} of the selected shift",
         initial_sort=[{"column": "score", "dir": "asc" if ascending else "desc"}],
     ) | overrides

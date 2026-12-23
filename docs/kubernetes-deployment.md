@@ -126,6 +126,9 @@ Redis Deployment (1 replica, `redis:7.4.12-alpine`) + ClusterIP Service on port 
 ### `redis-networkpolicy.yaml`
 NetworkPolicy that admits connections to Redis on 6379 only from this app's `streamlit`, `rq-worker` and `sync` pods. The overlay's `commonLabels` add `app: <slug>` to both selectors, so other apps in the shared `openms` namespace cannot reach it. The kind integration test checks both directions. It needs a CNI that enforces NetworkPolicy (kindnet does from kind v0.24); on one that does not, the policy is ignored and Redis stays reachable as before.
 
+### `app-networkpolicy.yaml`
+NetworkPolicies for the app's own pods: the Streamlit pods accept connections only on 8501 and the sync pods only on 8502, the ports their Services serve; the RQ workers and the nightly cleanup serve nothing and accept no connections. Outgoing connections are not limited. Like the Redis policy, each selector gets `app: <slug>` from the overlay, and a CNI that does not enforce NetworkPolicy ignores them. A container added in an overlay that serves a new port needs it added here; `tests/test_k8s_network_policy.py` checks that every pod of the base is covered and that the allowed ports match its Service.
+
 ### `workspace-pvc.yaml`
 PersistentVolumeClaim `workspaces-manila-pvc`:
 - `accessModes: [ReadWriteMany]`

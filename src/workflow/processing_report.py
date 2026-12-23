@@ -174,7 +174,8 @@ def build_report(
         setting_labels: Names users know for settings keys (prefix removed).
     """
     progress = progress or {}
-    steps_in = progress.get("steps") or []
+    # Waiting for downloads is no processing of the files
+    steps_in = [s for s in progress.get("steps") or [] if s.get("kind") != "download"]
     aliases = progress.get("aliases") or {}
     produced: Dict[str, set] = {}  # file -> the input files it was made from
     inputs: Dict[str, List[dict]] = {}  # input file name -> tool calls on it

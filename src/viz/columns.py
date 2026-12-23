@@ -19,6 +19,8 @@ BLANK_FOR_MISSING = {"formatter": "fixed", "formatterParams": {"placeholders": {
 # Masses in Da; a missing value shows "-"
 MASS = {"formatter": "fixed", "formatterParams": {"precision": 4, "minLength": 4, "placeholders": {"NaN": "-"}}}
 QVALUE = {"formatter": "fixed", "formatterParams": {"precision": 4, "minLength": 0, "placeholders": {"NaN": "-"}}}
+# Probabilities and q-values that reach 1e-16: three significant digits
+SCIENTIFIC = {"formatter": "scientific", "formatterParams": {"precision": 3}}
 POSITION = {"formatter": "fixed", "formatterParams": {"minLength": 1000, "placeholders": {"NaN": "-"}}}
 # A column that starts hidden; the column chooser shows it
 HIDDEN = {"visible": False}

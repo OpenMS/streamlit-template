@@ -137,22 +137,18 @@ def _selection(listing: dict, targets: Dict[str, dict], job_dir: Path, settings_
     if st.button(label, type="primary", use_container_width=True, disabled=not chosen or bool(problem),
                  key=f"{prefix}-start"):
         _set_source(job_dir, source)
-        st.session_state[ACTIVE_TAB_KEY] = source
+        # The files download in the background and can be picked at once:
+        # the Browse dialog opens again on "Your files", which lists them.
+        st.session_state.pop(ACTIVE_TAB_KEY, None)
         job.start_import(
             job_dir, chosen, targets, guard=_online(),
+            # A PRIDE dataset's files are shown in a folder named by its accession
+            folder=pride_accession(listing["url"]),
             allowed_hosts=settings_.get("allowed_hosts") or None, max_bytes=limit,
             parallel=int(settings_.get("parallel_downloads", 4)),
             connections=int(settings_.get("download_connections", job.CONNECTIONS)),
         )
-        _rerun_here()
-
-
-def _rerun_here() -> None:
-    """Rerun only the surrounding fragment (the Browse dialog stays open and shows
-    the progress at once), or the page when the section is not in one."""
-    try:
-        st.rerun(scope="fragment")
-    except st.errors.StreamlitAPIException:
+        st.toast("Downloading in the background. The files can be selected now.", icon="⏳")
         st.rerun()
 
 
@@ -316,6 +312,9 @@ def _progress(job_dir: Path, source: str = LINK) -> None:
         st.caption(f"Downloading {active}")
     if status.get("retry"):
         st.warning(status["retry"])
+    if status.get("retrying"):
+        st.caption(f"{len(status['retrying'])} file(s) failed and will be tried again after "
+                   f"the others (up to {job.MAX_ATTEMPTS} attempts).")
     if st.button("Cancel import", key=f"{LISTING_KEY}-{source}-cancel"):
         job.request_cancel(job_dir)
         st.toast("Stopping the import...")

@@ -25,8 +25,9 @@ ARG PORT=8501
 # so every app downloads its own installer without editing this file.
 ARG GITHUB_USER=
 ARG GITHUB_REPO=
-# Python of the app's environment. pyOpenMS 3.6 needs 3.11 or newer.
-ARG PYTHON_VERSION=3.11
+# Python of the app's environment. Empty: the app's .python-version, which
+# CI and the desktop apps read too. pyOpenMS 3.6 needs 3.11 or newer.
+ARG PYTHON_VERSION=
 # Apache Arrow/Parquet major version. OpenMS 3.6 needs 23 or newer; it is pinned
 # so the libraries do not move under an image between two builds.
 ARG ARROW_VERSION=23
@@ -92,7 +93,8 @@ RUN mamba --version
 RUN chmod o+x /root
 
 # Setup mamba environment.
-RUN mamba create -n streamlit-env python=${PYTHON_VERSION}
+COPY .python-version /tmp/python-version
+RUN mamba create -n streamlit-env python="${PYTHON_VERSION:-$(tr -d '[:space:]' < /tmp/python-version)}"
 RUN echo "mamba activate streamlit-env" >> ~/.bashrc
 SHELL ["/bin/bash", "--rcfile", "~/.bashrc"]
 SHELL ["mamba", "run", "-n", "streamlit-env", "/bin/bash", "-c"]

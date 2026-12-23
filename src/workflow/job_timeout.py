@@ -32,19 +32,22 @@ def _is_input_path(value: str) -> bool:
         return False
 
 
-def count_input_files(params: dict) -> int:
+def count_input_files(params: dict, pending=()) -> int:
     """The distinct input files the parameters of a run select.
 
     Selections are stored as a path or a list of paths (select_input_file);
     TOPP and python-tool parameters are plain values, which do not name files.
+    ``pending`` names files an import is still downloading, which count
+    although they are not there yet.
     """
+    pending = set(pending)
     found = set()
     for key, value in (params or {}).items():
         if key.startswith("_"):
             continue
         values = value if isinstance(value, list) else [value]
         for v in values:
-            if isinstance(v, str) and v and _is_input_path(v):
+            if isinstance(v, str) and v and (v in pending or _is_input_path(v)):
                 found.add(v)
     return len(found)
 
