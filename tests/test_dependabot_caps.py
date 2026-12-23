@@ -7,9 +7,10 @@ requirements, so a Streamlit update that raises, adds or drops a cap fails here
 until the ignore list follows it. The table in docs/review-queue.md is not read
 here: update it by hand with the ignore list.
 
-An app may ignore more than Streamlit's caps: entries for packages Streamlit
-does not require (an app's own pins), and a lower bound than Streamlit's cap
-for a package the app holds back further (an older NumPy, for example).
+An app that holds packages back for its own reasons (an older NumPy for a tool
+that needs it) names them in `ci.dependabot_holds` of app.yaml. Their ignore
+entries are the app's: any bound is accepted, as long as it leaves out at least
+what Streamlit's cap does. Every other entry must match Streamlit's cap exactly.
 """
 
 import re
@@ -26,26 +27,26 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _pins():
     pins = {}
-    for line in (ROOT / "requirements.txt").read_text().splitlines():
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
         match = re.match(r"^([A-Za-z0-9_.\-]+)==([^\s;#]+)", line)
         if match:
             pins[match.group(1).lower()] = match.group(2)
     return pins
 
 
-def _streamlit_requires():
-    """Names of the packages Streamlit itself requires (extras left out)."""
-    names = set()
-    for text in metadata.requires("streamlit") or []:
-        req = Requirement(text)
-        if not (req.marker and "extra" in str(req.marker)):
-            names.add(req.name.lower())
-    return names
+def _holds():
+    """Packages the app holds back itself (`ci.dependabot_holds` in app.yaml)."""
+    spec = ROOT / "app.yaml"
+    if not spec.exists():
+        return set()
+    ci = (yaml.safe_load(spec.read_text(encoding="utf-8")) or {}).get("ci") or {}
+    return {name.lower() for name in ci.get("dependabot_holds") or []}
 
 
-def _covers(ignored, cap):
-    """True when the ignored bound leaves out at least what the cap does."""
-    if ignored is None or ignored == cap:
+def _covers(ignored, cap, held=False):
+    """True when the ignored bound fits the cap: equal to it, or, for a package
+    the app holds back, a lower bound that leaves out at least what it does."""
+    if ignored is None or ignored == cap or not held:
         return ignored == cap
     own, theirs = ignored.lstrip(">="), cap.lstrip(">=")
     return ignored.startswith(">=") and Version(own) <= Version(theirs)
@@ -71,7 +72,7 @@ def _streamlit_caps():
 
 
 def _ignored():
-    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     pip = next(u for u in config["updates"] if u["package-ecosystem"] == "pip")
     ignored = {}
     for entry in pip.get("ignore", []):
@@ -92,10 +93,10 @@ def test_streamlit_is_the_pinned_version():
 
 
 def test_every_streamlit_cap_is_ignored():
-    ignored = _ignored()
+    ignored, holds = _ignored(), _holds()
     missing = {
         name: cap for name, cap in _streamlit_caps().items()
-        if not _covers(ignored.get(name), cap)
+        if not _covers(ignored.get(name), cap, name in holds)
     }
     assert not missing, (
         "add or update these ignore entries in .github/dependabot.yml "
@@ -104,18 +105,17 @@ def test_every_streamlit_cap_is_ignored():
 
 
 def test_no_ignore_entry_outlives_its_cap():
-    caps = _streamlit_caps()
-    required = _streamlit_requires()
-    # Entries for packages Streamlit does not require belong to the app.
-    stale = sorted(name for name in _ignored() if name in required and name not in caps)
+    caps, holds = _streamlit_caps(), _holds()
+    stale = sorted(name for name in _ignored() if name not in caps and name not in holds)
     assert not stale, (
         "Streamlit no longer caps these, so drop their ignore entries from "
         f".github/dependabot.yml and the log in docs/review-queue.md: {stale}"
     )
 
 
-def test_an_app_may_hold_back_further():
+def test_only_a_held_package_may_be_held_back_further():
     assert _covers(">=3", ">=3")
-    assert _covers(">=1.25", ">=3")  # an older NumPy than Streamlit needs
-    assert not _covers(">=4", ">=3")
-    assert not _covers(None, ">=3")
+    assert not _covers(">=3", ">=4")  # Streamlit raised its cap
+    assert _covers(">=1.25", ">=3", held=True)  # an older NumPy for the app
+    assert not _covers(">=4", ">=3", held=True)
+    assert not _covers(None, ">=3", held=True)
