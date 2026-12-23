@@ -217,7 +217,8 @@
         "example_workflow_tests": {"type": "boolean", "description": "workflow-tests.yml runs test.py (the template's example workflow, downloads an mzML) and test_gui.py."},
         "openms_release": {"type": "boolean", "description": "openms-release.yml opens a PR when a new OpenMS release comes out."},
         "python_release": {"type": "boolean", "description": "python-release.yml opens a PR moving .python-version to the newest Python the app's requirements install on."},
-        "contributors": {"type": "boolean", "description": "contributors.yml refreshes the contributor lists from GitHub every week and opens a PR when someone new contributed."}
+        "contributors": {"type": "boolean", "description": "contributors.yml refreshes the contributor lists from GitHub every week and opens a PR when someone new contributed."},
+        "dependabot_holds": {"type": "array", "items": {"type": "string"}, "description": "Packages the app holds back for its own reasons. Their ignore entries in .github/dependabot.yml are the app's: tests/test_dependabot_caps.py accepts any bound for them that leaves out at least what Streamlit's cap does, and does not ask to drop them."}
       }
     },
     "sync": {
