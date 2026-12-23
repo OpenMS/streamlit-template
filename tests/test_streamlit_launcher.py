@@ -109,3 +109,50 @@ def test_containers_start_streamlit_through_the_launcher():
         text = Path(path).read_text(encoding="utf-8")
         assert "python -m src.streamlit_launcher run app.py" in text, path
         assert "exec streamlit run" not in text, path
+
+
+def test_hashed_component_files_are_kept_for_a_year(monkeypatch):
+    from streamlit.web.server import component_request_handler
+
+    # Put every handler back after the test, whichever ones the launcher wraps.
+    for cls in vars(component_request_handler).values():
+        if isinstance(cls, type) and "set_extra_headers" in vars(cls):
+            monkeypatch.setattr(cls, "set_extra_headers", cls.set_extra_headers)
+    try:
+        from streamlit.web.server import bidi_component_request_handler as bidi
+    except ImportError:
+        bidi = None
+    if bidi is not None:
+        for cls in vars(bidi).values():
+            if isinstance(cls, type) and "set_extra_headers" in vars(cls):
+                monkeypatch.setattr(cls, "set_extra_headers", cls.set_extra_headers)
+
+    handler = component_request_handler.ComponentRequestHandler
+    assert handler in streamlit_launcher.cache_hashed_component_files()
+    # A second call does not wrap the handler twice.
+    streamlit_launcher.cache_hashed_component_files()
+
+    class Fake:
+        def __init__(self):
+            self.headers = {}
+
+        def set_header(self, name, value):
+            self.headers[name] = value
+
+    def headers(path):
+        fake = Fake()
+        handler.set_extra_headers(fake, path)
+        return fake.headers.get("Cache-Control")
+
+    insight = "openms_insight.rendering.bridge.streamlit_vue_component"
+    assert headers(f"{insight}/hashed/index-6VIVes81.js") == streamlit_launcher.IMMUTABLE
+    assert headers(f"{insight}/hashed/materialdesignicons-webfont-Dp5v-WZN.woff2") == streamlit_launcher.IMMUTABLE
+    # Only the hashed/ folder counts, never a name that looks hashed.
+    assert headers(f"{insight}/assets/index-6VIVes81.js") == "public"
+    assert headers(f"{insight}/hashed/index.html") == "no-cache"
+    assert headers(f"{insight}/index.html") == "no-cache"
+    # Other components promise nothing about their hashed/ folders.
+    assert headers("my_app.components.plot/hashed/index-6VIVes81.js") == "public"
+    assert headers("my_app.components.plot/assets/my-ColorBar.js") == "public"
+    assert headers("hashed/index-6VIVes81.js") == "public"
+    assert headers("") == "no-cache"
