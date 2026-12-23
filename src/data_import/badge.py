@@ -12,12 +12,17 @@ from pathlib import Path
 
 import streamlit as st
 
-from . import job, pending
+# job and pending are imported only once a workspace has an import: they load
+# the download code (requests, multiprocessing, tar and zip handling), which
+# every page would otherwise pay for on its first load after a restart.
 
 CONTAINER_KEY = "openms-import-badge"
 # Imports this session saw running: their outcome is shown once they end.
 SEEN_KEY = "_import-badge-seen"
 REFRESH_SECONDS = 2
+# Where an import keeps its status (pending.JOB_FOLDER), relative to the
+# workspace. Checked before the import code is loaded.
+STATUS_FILES = "*/link-import/status.json"
 
 
 def _size(n: float) -> str:
@@ -53,6 +58,14 @@ def import_badge(workspace) -> None:
     """Draw the badge for the imports of ``workspace`` (call once per page)."""
     if workspace is None:
         return
+    seen = st.session_state.get(SEEN_KEY, {}).get(str(workspace))
+    try:
+        if not seen and not any(Path(workspace).glob(STATUS_FILES)):
+            return  # no import in this workspace: nothing to show
+    except OSError:
+        return
+    from . import pending
+
     try:
         running = pending.running_imports(workspace)
     except OSError:
@@ -77,6 +90,8 @@ LIVE_KEY = "_import-badge-live"
 def _badge(folders: tuple) -> None:
     # One fragment draws both states, so the finished card replaces the
     # running one instead of being drawn below what the fragment left.
+    from . import job, pending
+
     statuses = [(Path(f), job.read_status(pending.job_dir(f))) for f in folders]
     live = [(f, s) for f, s in statuses if job.is_running(s)]
     # Drawn into one slot: its content is replaced as a whole, also while a
@@ -99,6 +114,8 @@ def _badge(folders: tuple) -> None:
 
 
 def _live(statuses) -> None:
+    from . import job, pending
+
     several = len(statuses) > 1
     for folder, status in statuses:
         info = summary(status)
@@ -128,6 +145,8 @@ def _live(statuses) -> None:
 
 
 def _outcome(folders) -> None:
+    from . import job, pending
+
     for folder in folders:
         info = summary(job.read_status(pending.job_dir(folder)))
         c1, c2 = st.columns([6, 1], vertical_alignment="top")
