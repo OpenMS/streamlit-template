@@ -216,6 +216,7 @@
         "pr_images_always": {"type": "boolean", "description": "build-and-test.yml builds and tests the images on every pull request. false builds them only for a pull request that changes a file going into an image or its deployment (Dockerfiles, docker/, requirements, k8s/, app.yaml, settings.json, app.py, the build workflows); pushes, tags and manual runs always build."},
         "example_workflow_tests": {"type": "boolean", "description": "workflow-tests.yml runs test.py (the template's example workflow, downloads an mzML) and test_gui.py."},
         "openms_release": {"type": "boolean", "description": "openms-release.yml opens a PR when a new OpenMS release comes out."},
+        "python_release": {"type": "boolean", "description": "python-release.yml opens a PR moving .python-version to the newest Python the app's requirements install on."},
         "contributors": {"type": "boolean", "description": "contributors.yml refreshes the contributor lists from GitHub every week and opens a PR when someone new contributed."}
       }
     },

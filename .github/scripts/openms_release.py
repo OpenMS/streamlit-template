@@ -23,10 +23,10 @@ Edits, each only where the old release is written:
   app.yaml                        deploy.desktop_app.openms: <old>  ->  <new>
   .github/workflows/build-desktop-app.yaml
                                   the default `openms` release ('3.5.0')
-  Dockerfile*                     conda python=<x.y> / ARG PYTHON_VERSION below
-                                  pyOpenMS's Requires-Python
-  .github/workflows/*.yml         python-version (and the desktop PYTHON_VERSION)
-                                  below pyOpenMS's Requires-Python
+  .python-version                 the app's Python, below pyOpenMS's
+                                  Requires-Python
+  Dockerfile*, .github/workflows/ a Python written there instead (repositories
+                                  from before .python-version)
 
 Writes `key=value` lines to $GITHUB_OUTPUT (or stdout): status (no-release,
 up-to-date, not-following, upgraded), old, new, ref, notes.
@@ -216,7 +216,17 @@ def main() -> int:
             spec.write_text(new_text)
             notes.append(f"app.yaml: desktop OpenMS {fmt(old)} -> {fmt(newest)}")
 
-    # Python of the conda env in the Dockerfiles: python=X.Y in the simple
+    # The app's Python: .python-version, which CI, the Docker images and the
+    # desktop apps read. Raised only, never lowered.
+    pyver = root / ".python-version"
+    if min_python and pyver.is_file():
+        m = re.match(r"\s*(\d+)\.(\d+)", pyver.read_text())
+        want = f"{min_python[0]}.{min_python[1]}"
+        if m and (int(m.group(1)), int(m.group(2))) < min_python:
+            pyver.write_text(want + "\n")
+            notes.append(f".python-version: raised to {want} (pyOpenMS {fmt(newest)} requires it)")
+
+    # Repositories from before .python-version: python=X.Y in the simple
     # images, ARG PYTHON_VERSION=X.Y in the full ones.
     if min_python:
         env_py = re.compile(r"(\bpython=|^ARG PYTHON_VERSION=)(\d+)\.(\d+)\b", re.M)

@@ -126,7 +126,7 @@ jobs:
               [ "$count" -lt 100 ] && break
               page=$((page + 1))
             done
-            relevant=$(grep -E '^(Dockerfile[^/]*|docker/.*|docker-compose\.ya?ml|requirements[^/]*\.txt|conda-requirements\.txt|k8s/.*|app\.yaml|settings\.json|app\.py|\.streamlit/.*|static/.*|hooks/.*|entrypoint\.sh|clean-up-workspaces\.py|\.github/workflows/(build-and-test|build-image)\.yml|\.github/scripts/(ci-assertions|fetch-helm-charts)\.sh)$' <<< "$files" || true)
+            relevant=$(grep -E '^(Dockerfile[^/]*|docker/.*|docker-compose\.ya?ml|requirements[^/]*\.txt|conda-requirements\.txt|\.python-version|k8s/.*|app\.yaml|settings\.json|app\.py|\.streamlit/.*|static/.*|hooks/.*|entrypoint\.sh|clean-up-workspaces\.py|\.github/workflows/(build-and-test|build-image)\.yml|\.github/scripts/(ci-assertions|fetch-helm-charts)\.sh)$' <<< "$files" || true)
             if [ -z "$relevant" ]; then
               echo "This pull request changes no Dockerfile, requirements, deployment or image build file, so no image is built or tested (ci.pr_images_always: false in app.yaml)." | tee -a "$GITHUB_STEP_SUMMARY"
               list='[]'; kind_tests=false; apptainer_tests=false

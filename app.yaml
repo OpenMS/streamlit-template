@@ -80,6 +80,7 @@ deploy:
 #   pr_images_always: false       # build images on a PR only when an image file changes
 #   example_workflow_tests: false # workflow-tests.yml (template example)
 #   openms_release: false         # PRs for new OpenMS releases
+#   python_release: false         # PRs for new Python versions
 #   contributors: false           # weekly contributor-list refresh PRs
 
 sync:
@@ -105,4 +106,5 @@ sync:
     - conda-requirements.txt
     - requirements-app.txt
     - requirements-nodeps.txt
+    - .python-version
     - dependency-licenses.json

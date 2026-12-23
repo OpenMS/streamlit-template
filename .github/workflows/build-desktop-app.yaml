@@ -11,7 +11,7 @@ run-name: ${{ inputs.release_tag && format('Rebuild installers of {0}', inputs.r
 #                         for a release whose installers are missing)
 #   nightly               when the default branch moved since the last successful build
 #   pull request          when it changes packaging (electron/, this workflow,
-#                         openms.yml, requirements, settings.json, app.py) or
+#                         openms.yml, requirements, .python-version, settings.json, app.py) or
 #                         carries the label `desktop-build`
 # The `scope` job decides; when it says no, the run ends in seconds.
 #
@@ -111,7 +111,7 @@ jobs:
               elif echo "$LABELS" | grep -q '"desktop-build"'; then
                 run=true
               elif files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') &&
-                   printf '%s\n' "$files" | grep -Eq '^(electron/|\.github/workflows/(build-desktop-app\.yaml|openms\.yml)$|requirements[^/]*\.txt$|settings\.json$|app\.py$|app\.yaml$)'; then
+                   printf '%s\n' "$files" | grep -Eq '^(electron/|\.github/workflows/(build-desktop-app\.yaml|openms\.yml)$|requirements[^/]*\.txt$|settings\.json$|app\.py$|app\.yaml$|\.python-version$)'; then
                 run=true
               else
                 echo "no packaging change; add the label desktop-build to build anyway"
@@ -187,8 +187,6 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
-      # Minor version; the latest patch release from python-build-standalone is used.
-      PYTHON_VERSION: "3.11"
 
     steps:
     - name: Checkout
@@ -204,6 +202,11 @@ jobs:
       run: |
         if [ -n "$NAME" ]; then echo "APP_NAME=$NAME" >> "$GITHUB_ENV"; fi
         if [ -n "$TOOLS" ]; then echo "TOPP_TOOLS=$TOOLS" >> "$GITHUB_ENV"; fi
+        # The app's Python (.python-version, a minor version); the latest
+        # patch release from python-build-standalone is used.
+        # A release from before .python-version ran on 3.11.
+        if [ -f .python-version ]; then py=$(tr -d '[:space:]' < .python-version); else py=3.11; fi
+        echo "PYTHON_VERSION=$py" >> "$GITHUB_ENV"
 
     - name: Set version and offline deployment in settings.json
       env:

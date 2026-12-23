@@ -9,7 +9,9 @@ from streamlit.testing.v1 import AppTest
 
 def _online(page, monkeypatch, tmp_path):
     monkeypatch.setenv("WORKSPACES_DIR", str(tmp_path))
-    app = AppTest.from_file(page)
+    # AppTest resolves a relative path against the calling file, not the
+    # working directory, so pass the page's absolute path.
+    app = AppTest.from_file(Path(page).resolve())
     settings = json.loads(Path("settings.json").read_text())
     settings["online_deployment"] = True
     for tracker in settings["analytics"].values():

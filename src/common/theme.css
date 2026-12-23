@@ -105,3 +105,19 @@ body:has([class*="-run-button-bar"]) .st-key-openms-import-badge { bottom: 88px;
 @media (prefers-color-scheme: dark) {
   [data-testid="stExpander"] details, .version-box { background: #2b2627 !important; }
 }
+
+/* Labels of buttons, expanders and links, and the text typed into fields,
+   at the text size, as before Streamlit 1.68 drew them smaller (0.875rem). */
+:is([data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"], [data-testid="stSelectbox"],
+    [data-testid="stMultiSelect"], [data-testid="stDateInput"], [data-testid="stTimeInput"]) input,
+[data-testid="stTextAreaRootElement"] textarea { font-size: 1rem; }
+:is([data-testid^="stBaseButton"]:not([data-testid^="stBaseButton-header"]), [data-testid^="stBaseLinkButton"], [data-testid="stPopoverButton"],
+    [data-testid="stExpander"] summary, [data-testid="stPageLink-NavLink"])
+  [data-testid="stMarkdownContainer"] { font-size: 1rem; }
+:is([data-testid^="stBaseButton"]:not([data-testid^="stBaseButton-header"]), [data-testid^="stBaseLinkButton"], [data-testid="stPopoverButton"],
+    [data-testid="stExpander"] summary, [data-testid="stPageLink-NavLink"])
+  :is([data-testid="stIconMaterial"], [data-testid="stExpanderIcon"]) { font-size: 1.25rem; }
+:is([data-testid^="stBaseButton"]:not([data-testid^="stBaseButton-header"]), [data-testid^="stBaseLinkButton"], [data-testid="stPopoverButton"],
+    [data-testid="stPageLink-NavLink"]) [data-testid="stIconEmoji"] { font-size: 1.125rem; }
+/* A divider takes the space it took before Streamlit 1.68 */
+[data-testid="stMarkdownContainer"]:has(> hr:last-child) { margin-bottom: -1rem; }
