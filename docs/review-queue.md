@@ -49,7 +49,9 @@ updated (a Streamlit update, a Python update).
 version given; `.github/dependabot.yml` ignores everything from there on, so no
 PR that can never install is opened. `tests/test_dependabot_caps.py` reads the
 pinned Streamlit's own requirements: when a Streamlit update raises, adds or
-drops a cap, the test fails until the ignore list follows. The test does not
+drops a cap, the test fails until the ignore list follows. An app may ignore
+more: its own pins, and a lower bound than the cap for a package it holds back
+further. The test does not
 read this table: update it by hand together with the ignore list.
 
 | Package | Pinned | Blocked from | Blocked by |
