@@ -3,6 +3,8 @@
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from streamlit.testing.v1 import AppTest
 
 
@@ -47,6 +49,14 @@ def test_no_results_shows_info(tmp_path):
     assert "No results yet" in at.info[0].value
 
 
+@pytest.fixture(autouse=True)
+def _editor_table(monkeypatch):
+    """The template has no openms-insight: test the editable table it falls back to."""
+    from src.common import file_picker
+
+    monkeypatch.setattr(file_picker, "_insight_table", lambda: None)
+
+
 def test_lists_files_and_honours_exclude(tmp_path):
     _populate(tmp_path)
     at = _run(tmp_path, exclude=["insight_cache"])
@@ -56,25 +66,46 @@ def test_lists_files_and_honours_exclude(tmp_path):
     assert sorted(zip(listed["Folder"], listed["File"])) == [
         (".", "summary.txt"),
         ("ids", "run1.idXML"),
-        ("quant", "nested/peptides.csv"),
         ("quant", "proteins.csv"),
+        ("quant/nested", "peptides.csv"),
     ]
     assert "insight_cache" not in set(listed["Folder"])
-    assert sorted(at.multiselect[0].value) == [".", "ids", "quant"]
+    # Every file is ticked at first.
+    assert listed["Download"].all()
+    assert any("4 of 4 files ticked" in c.value for c in at.caption)
 
 
-def test_zip_contains_chosen_folders(tmp_path):
+def _click(at, label):
+    next(b for b in at.button if b.label == label).click().run()
+    assert not at.exception
+    return at
+
+
+def test_type_button_ticks_only_that_type_and_zips_it(tmp_path):
     _populate(tmp_path)
     at = _run(tmp_path, exclude=["insight_cache"])
-    at.multiselect[0].set_value(["quant"]).run()
-    at.button[0].click().run()
-    assert not at.exception
+    _click(at, "Only .csv (2)")
+    listed = at.dataframe[0].value
+    assert sorted(listed[listed["Download"]]["File"]) == ["peptides.csv", "proteins.csv"]
+    _click(at, "📦 Prepare ZIP of 2 files")
 
     with zipfile.ZipFile(tmp_path / "downloads" / "results.zip") as zf:
         assert sorted(zf.namelist()) == [
             "results/quant/nested/peptides.csv",
             "results/quant/proteins.csv",
         ]
+    assert any("Download 2 of 4 files" in b.label for b in at.get("download_button"))
+
+
+def test_none_disables_download_and_one_file_downloads_directly(tmp_path):
+    _populate(tmp_path)
+    at = _run(tmp_path, exclude=["insight_cache"])
+    _click(at, "None")
+    assert any("0 of 4 files ticked" in c.value for c in at.caption)
+    assert next(b for b in at.button if b.label == "⬇️ Download").disabled
+    _click(at, "Only .idXML (1)")
+    labels = [b.label for b in at.get("download_button")]
+    assert labels == ["⬇️ Download run1.idXML"]
 
 
 def test_local_exports_every_listed_file_to_the_chosen_folder(tmp_path):
@@ -84,9 +115,9 @@ def test_local_exports_every_listed_file_to_the_chosen_folder(tmp_path):
     at = _run(workflow_dir, exclude=["insight_cache"], location="local")
     assert not at.exception
     # One folder field and one Export button replace the download widgets.
-    assert not at.multiselect and not at.selectbox
+    assert not at.get("download_button")
     at.text_input[0].set_value(str(export_dir)).run()
-    next(b for b in at.button if "Export" in b.label).click().run()
+    next(b for b in at.button if "Export all 4 files" in b.label).click().run()
     assert not at.exception
 
     exported = export_dir / "my-workflow-results"

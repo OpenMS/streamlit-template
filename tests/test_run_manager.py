@@ -110,6 +110,23 @@ def test_zip_has_results_params_logs_and_honours_exclude(tmp_path):
     assert not any("insight_cache" in n for n in names)
 
 
+def test_zip_only_packs_the_ticked_files(tmp_path):
+    runs = RunManager(tmp_path)
+    Path(tmp_path, "params.json").write_text("{}")
+    run_id = runs.new_run("pick", Path(tmp_path, "params.json"))
+    for rel in ["quant/proteins.csv", "ids/run1.idXML"]:
+        path = Path(runs.results_dir(run_id), rel)
+        path.parent.mkdir(parents=True)
+        path.write_text(rel)
+    runs.finish(run_id, FINISHED)
+
+    with zipfile.ZipFile(runs.zip(run_id, only=[Path("results/quant/proteins.csv")])) as zf:
+        names = set(zf.namelist())
+    assert "results/quant/proteins.csv" in names
+    assert "results/ids/run1.idXML" not in names
+    assert "params.json" not in names
+
+
 def test_adopt_legacy_results(tmp_path):
     legacy = Path(tmp_path, "results", "feature-linking")
     legacy.mkdir(parents=True)
