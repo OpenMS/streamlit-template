@@ -605,3 +605,6 @@ jobs:
         path: openms-out/*
         compression-level: 0
         if-no-files-found: error
+        # Only the desktop jobs of the same run read it (built packages are
+        # cached by commit), so a re-run within 7 days still finds it.
+        retention-days: 7

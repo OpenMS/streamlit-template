@@ -4,7 +4,7 @@
 
 The app is available as a Windows installer (`<APP_NAME>-Setup.exe`) that includes all dependencies. It installs per user and needs no admin rights.
 
-Download it from the latest [release](https://github.com/OpenMS/streamlit-template/releases), or build it with the [GitHub action](https://github.com/OpenMS/streamlit-template/actions/workflows/build-desktop-app.yaml): select the latest successful run and download the `OpenMS-App-Windows-x86_64` artifact while signed in to GitHub.
+Download it from the latest [release](https://github.com/OpenMS/streamlit-template/releases), or build it with the [GitHub action](https://github.com/OpenMS/streamlit-template/actions/workflows/build-desktop-app.yaml): select the latest successful run and download the `OpenMS-App-Windows-x86_64` artifact while signed in to GitHub. Actions artifacts expire after 7 days; if the latest run's artifact is gone, start a new run with **Run workflow** or use a release installer, which does not expire.
 
 ## macOS (Apple Silicon)
 

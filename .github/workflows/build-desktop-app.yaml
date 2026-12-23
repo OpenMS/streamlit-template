@@ -384,6 +384,7 @@ jobs:
         name: electron-e2e-screenshots-${{ matrix.platform }}
         path: e2e-output
         if-no-files-found: ignore
+        retention-days: 7
 
     - name: Archive installer
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -391,6 +392,9 @@ jobs:
         name: OpenMS-App-${{ matrix.platform }}
         path: ${{ steps.package.outputs.installer }}
         if-no-files-found: error
+        # Read by later jobs of this run (release, tools); 7 days leave room to
+        # re-run them and to try a PR's installer. Releases keep their own copy.
+        retention-days: 7
 
   # Installers of the OpenMS command line tools the app was built with, for
   # users who run them from a terminal or a script: one per platform, named
@@ -473,6 +477,7 @@ jobs:
         path: dist-tools/*
         compression-level: 0
         if-no-files-found: error
+        retention-days: 7
 
   # Installs the command line tools built from a branch on each platform and
   # runs every TOPP tool the app needs (a released OpenMS's installers are
