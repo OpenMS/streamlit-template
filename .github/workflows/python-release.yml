@@ -1,0 +1,148 @@
+# Move the app to a newer Python when its dependencies install on it, and
+# open (or update) one PR. Dependabot updates the packages but not Python
+# itself; this does that part.
+#
+# Runs weekly in the template and in every app made from it. The app's Python
+# is `.python-version` (a minor version such as 3.12), which CI, the Docker
+# images and the desktop apps read. The run lists the stable Python versions
+# newer than it, newest first, and checks with uv whether the app's
+# requirements install on each from wheels only.
+#
+#   up to date        nothing happens
+#   blocked           nothing is changed; the step summary names the package
+#                     that has no wheel or caps Python, per version
+#   installs          branch `python-release` gets one commit setting
+#                     .python-version, and one PR is opened or updated; its CI
+#                     runs the tests, builds the images and the desktop apps
+#
+# Versions above the one proposed are listed in the PR as blocked, with why.
+# Closing the PR unmerged declines for now; the next run proposes it again, so
+# an app that has to stay on its Python sets `ci.python_release: false` in
+# app.yaml. Commits a human pushed onto `python-release` are never
+# overwritten: the run leaves the branch alone and warns.
+#
+# Token: TEMPLATE_SYNC_TOKEN when set, as for openms-release.yml, so the PR's
+# CI starts by itself; with the default GITHUB_TOKEN push an empty commit or
+# close and reopen the PR.
+name: Python release
+
+on:
+  schedule:
+    - cron: "47 4 * * 2"   # Tuesdays 04:47 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: python-release
+  cancel-in-progress: false
+
+env:
+  BRANCH: python-release
+  BOT_NAME: github-actions[bot]
+  BOT_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.TEMPLATE_SYNC_TOKEN || github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.TEMPLATE_SYNC_TOKEN || github.token }}
+
+      - name: Read ci.python_release from app.yaml
+        id: gate
+        run: |
+          run=true
+          if [ ! -f .python-version ]; then
+            run=false
+            echo "No .python-version: skipped" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f app.yaml ] && [ "$(yq '.ci.python_release' app.yaml | tr '[:upper:]' '[:lower:]')" = false ]; then
+            run=false
+            echo "ci.python_release is false in app.yaml: skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Look at the upgrade branch
+        if: steps.gate.outputs.run == 'true'
+        id: branch
+        run: |
+          set -euo pipefail
+          if git fetch --no-tags origin "$BRANCH" 2>/dev/null; then
+            REMOTE_SHA=$(git rev-parse FETCH_HEAD)
+            echo "remote_sha=$REMOTE_SHA" >> "$GITHUB_OUTPUT"
+            HUMAN=$(git log --format='%ae' "$REMOTE_SHA" "^origin/$DEFAULT_BRANCH" | grep -vxF "$BOT_EMAIL" || true)
+            [ -z "$HUMAN" ] || echo "human=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.gate.outputs.run == 'true' && steps.branch.outputs.human != 'true'
+        with:
+          python-version-file: .python-version
+
+      - name: Check newer Pythons
+        id: upgrade
+        if: steps.gate.outputs.run == 'true' && steps.branch.outputs.human != 'true'
+        run: |
+          set -euo pipefail
+          git checkout -B "$BRANCH"
+          # uv fetches each Python to try and resolves without installing.
+          python -m pip install --quiet uv
+          python .github/scripts/python_release.py
+
+      - name: Report what blocks a newer Python
+        if: steps.upgrade.outputs.notes != ''
+        env:
+          NOTES: ${{ steps.upgrade.outputs.notes }}
+        run: |
+          {
+            echo "### Newer Python versions the requirements do not install on"
+            echo
+            printf '%s\n' "$NOTES" | tr '|' '\n' | sed 's/^ *//; s/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push and open the PR
+        if: steps.upgrade.outputs.status == 'upgraded'
+        env:
+          OLD: ${{ steps.upgrade.outputs.old }}
+          NEW: ${{ steps.upgrade.outputs.new }}
+          NOTES: ${{ steps.upgrade.outputs.notes }}
+          REMOTE_SHA: ${{ steps.branch.outputs.remote_sha }}
+        run: |
+          set -euo pipefail
+          git config user.name  "$BOT_NAME"
+          git config user.email "$BOT_EMAIL"
+          git commit -am "Move to Python ${NEW}"
+          # Lease against the branch as seen above: a human push in between
+          # makes this push fail instead of being replaced.
+          git push --force-with-lease="$BRANCH:${REMOTE_SHA}" origin "$BRANCH"
+          {
+            echo "The app's requirements install on Python ${NEW} (it runs ${OLD}), so this moves \`.python-version\` to ${NEW}."
+            echo "CI, the Docker images and the desktop apps all read that file, so the checks of this PR test the new Python everywhere."
+            if [ -n "$NOTES" ]; then
+              echo
+              echo "Newer versions do not install yet:"
+              echo
+              printf '%s\n' "$NOTES" | tr '|' '\n' | sed 's/^ *//; s/^/- /'
+            fi
+            echo
+            echo "_Opened by \`.github/workflows/python-release.yml\`._"
+          } > /tmp/body.md
+          PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --title "Move to Python ${NEW}" --body-file /tmp/body.md
+          else
+            gh pr create --base "$DEFAULT_BRANCH" --head "$BRANCH" \
+              --title "Move to Python ${NEW}" --body-file /tmp/body.md
+          fi
+
+      - name: Leave a human's commits alone
+        if: steps.branch.outputs.human == 'true'
+        run: echo "::warning::$BRANCH has commits not made by this workflow, so it was left as it is."

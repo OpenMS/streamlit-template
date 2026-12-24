@@ -10,24 +10,22 @@ jobs:
   build-win-executable-with-pyinstaller:
     runs-on: windows-latest 
     
-    env:
-      PYTHON_VERSION: 3.11.0
-
     steps:
     - name: Checkout
-      uses: actions/checkout@v3
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       
     - name: Set up Python
-      uses: actions/setup-python@v4 
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
-        python-version: ${{ env.PYTHON_VERSION }}
+        python-version-file: .python-version
 
     - name: Setup virtual environment
       shell: cmd 
       run: |
         python -m venv myenv
         call myenv\Scripts\activate.bat   
-        pip install -r requirements.txt
+        if exist requirements-app.txt (pip install -r requirements.txt -r requirements-app.txt) else (pip install -r requirements.txt)
+        if exist requirements-nodeps.txt pip install --no-deps -r requirements-nodeps.txt
         pip install pyinstaller   
         
     - name: Check if myenv is activated
@@ -105,7 +103,7 @@ jobs:
         cp D:/a/streamlit-template/streamlit-template/myenv/Lib/site-packages/streamlit/web/cli.py artifacts/ 
 
     - name: Upload artifacts
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: Outfolders
         path: artifacts

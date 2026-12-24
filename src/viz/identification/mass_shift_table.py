@@ -40,7 +40,8 @@ def columns(tolerance: float, count: tuple = ("prsms", "PrSMs"),
 
 def height(shifts: int, most: int = 376) -> int:
     """As tall as its rows, at most ``most`` px."""
-    return min(most, 90 + 34 * shifts)
+    # toolbar, header and footer take 124 px, each row 34
+    return min(most, 124 + 34 * shifts)
 
 
 def settings(tolerance: float, mass_shift: str = "mass_shift", count: tuple = ("prsms", "PrSMs"),

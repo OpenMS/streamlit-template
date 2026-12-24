@@ -66,6 +66,54 @@ def test_replicates_are_counted_when_names_do_not_number_them():
     ]
 
 
+def test_a_run_measured_again_stays_in_its_group():
+    names = [f"112015-Standard-{g}-{n:02d}.raw" for g in "AB" for n in range(1, 4)]
+    names[-1] = "112015-Standard-B-03b.raw"
+    got = _groups(names)
+    assert [(g, r) for _, g, r, _ in got] == [
+        ("A", 1), ("A", 2), ("A", 3), ("B", 1), ("B", 2), ("B", 3),
+    ]
+    # a fold is a group, not a run measured again
+    got = _groups(["d_5x_1.mzML", "d_5x_2.mzML", "d_10x_1.mzML", "d_10x_2.mzML"])
+    assert [g for _, g, _, _ in got] == ["5x", "5x", "10x", "10x"]
+
+
+def test_a_run_measured_again_beside_its_original_is_a_technical_replicate():
+    names = [f"S_{g}_{n:02d}.mzML" for g in "AB" for n in range(1, 4)]
+    names.append("S_B_03b.mzML")
+    got = {f: (g, r) for f, g, r, _ in _groups(names)}
+    assert got["S_B_03.mzML"] == ("B", 3)
+    assert got["S_B_03b.mzML"] == ("B", 3)
+    assert [got[f"S_B_0{n}.mzML"][1] for n in (1, 2)] == [1, 2]
+    rows = design_rows(names, {}, suggest=True)
+    assert (rows["S_B_03b.mzML"].group, rows["S_B_03b.mzML"].replicate) == ("B", 3)
+    assert rows["S_B_01.mzML"].replicate == 1
+
+
+def test_a_run_measured_several_times_keeps_its_replicate():
+    names = ["S_A_01.mzML", "S_A_02.mzML", "S_A_03.mzML",
+             "S_B_01.mzML", "S_B_03.mzML", "S_B_03b.mzML", "S_B_03c.mzML", "S_B_04.mzML"]
+    got = {f: (g, r) for f, g, r, _ in _groups(names)}
+    assert [got[f] for f in names[3:]] == [("B", 1), ("B", 3), ("B", 3), ("B", 3), ("B", 4)]
+    rows = design_rows(names, {}, suggest=True)
+    assert [rows[f].replicate for f in names[3:]] == [1, 3, 3, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "names, groups",
+    [
+        (
+            [f"{c}_R{r}_{t}.mzML" for c in ("ctrl", "drug") for r in (1, 2) for t in ("5h", "10h")],
+            ["ctrl_5h", "ctrl_10h", "ctrl_5h", "ctrl_10h", "drug_5h", "drug_10h", "drug_5h", "drug_10h"],
+        ),
+        # each name its own group: no suggestion, 5h is never a replicate
+        (["ctrl_5h.mzML", "ctrl_10h.mzML", "drug_5h.mzML", "drug_10h.mzML"], []),
+    ],
+)
+def test_time_points_are_not_runs_measured_again(names, groups):
+    assert [g for _, g, _, _ in _groups(names)] == groups
+
+
 @pytest.mark.parametrize(
     "names",
     [

@@ -1,4 +1,5 @@
 import time
+import contextlib
 import os
 import subprocess
 import threading
@@ -825,6 +826,7 @@ class CommandExecutor:
         """
         out_dir = Path(out_dir) if out_dir else Path(self.pid_dir.parent, "converted-mzML")
         mzmls = []
+        pending = []  # (position in mzmls, input file, cached mzML) of .raw files to convert
         for f in files:
             kind = vendor_format(f)
             if kind is None:
@@ -846,38 +848,87 @@ class CommandExecutor:
                 mzmls.append(str(out))
                 continue
             out_dir.mkdir(parents=True, exist_ok=True)
-            # A private temporary directory prevents simultaneous conversions
-            # from removing each other's partial output. Only complete files
-            # replace the cache, and exceptions also clean up partial data.
+            if kind == "raw":
+                # Converted below, several at a time
+                pending.append((len(mzmls), f, out))
+                mzmls.append(str(out))
+                continue
             with tempfile.TemporaryDirectory(prefix=f".{out.stem}-", dir=out_dir) as temporary:
                 tmp = Path(temporary, f"{out.stem}.part.mzML")
                 self.logger.log(f"Converting {Path(f).name} to mzML...")
-                if kind == "raw":
-                    io = {"in": [str(f)], "out": [str(tmp)]}
-                    ok = self.run_topp("FileConverter", io, custom_params=reader)
-                    label = self._reader_label(reader)
-                    fallback = self.thermo_fallback_args() if not ok and reader else {}
-                    if fallback:
-                        # The built-in reader needs a .NET 8 or newer runtime,
-                        # which a source install on Windows may lack.
-                        self.logger.log(
-                            f"WARNING: The built-in Thermo reader could not convert {Path(f).name} "
-                            "(it needs a .NET 8 or newer runtime); trying FileConverter's default "
-                            "reader (ThermoRawFileParser), whose mzML differs slightly. The file "
-                            "is kept; delete it to convert it again once .NET is installed.",
-                            0,
-                        )
-                        ok = self.run_topp("FileConverter", io, custom_params=fallback)
-                        label = self.FALLBACK + self._reader_label(fallback)
-                else:
-                    ok = self.run_python("bruker_to_mzml", {"in": str(f), "out": str(tmp)})
+                ok = self.run_python("bruker_to_mzml", {"in": str(f), "out": str(tmp)})
                 if not ok or not tmp.exists():
                     self.logger.log(f"ERROR: Could not convert {Path(f).name} to mzML.", 0)
                     return None
                 os.replace(tmp, out)
-                if kind == "raw":
-                    stamp.write_text(label, encoding="utf-8")
                 # The report follows the mzML back to the file it came from
                 self.progress.record_alias(str(out), str(tmp))
             mzmls.append(str(out))
+        if pending:
+            reader = self.thermo_reader_args()
+            size = max(1, int(self.conversion_parallel))
+            for start in range(0, len(pending), size):
+                if not self._convert_raw_batch(pending[start:start + size], out_dir, reader):
+                    return None
         return mzmls
+
+    #: How many Thermo .raw files convert_to_mzml() converts at the same time.
+    #: Each conversion holds its file in memory, so this stays well below the
+    #: thread budget; the threads are shared out between the conversions.
+    conversion_parallel = 4
+
+    def _convert_raw_batch(self, batch: list, out_dir: Path, reader: dict) -> bool:
+        """Converts the .raw files of one batch with one FileConverter call.
+
+        ``batch`` holds (position, input file, cached mzML) entries. Each file is
+        written to a private temporary directory, so simultaneous conversions
+        cannot remove each other's partial output, and only a complete file
+        replaces the cache. Files the built-in reader fails on are converted
+        again with FileConverter's default reader when that is another one.
+        """
+        with contextlib.ExitStack() as stack:
+            tmps = []
+            for _, f, out in batch:
+                temporary = stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix=f".{out.stem}-", dir=out_dir)
+                )
+                tmps.append(Path(temporary, f"{out.stem}.part.mzML"))
+                self.logger.log(f"Converting {Path(f).name} to mzML...")
+            todo = list(range(len(batch)))
+            labels = {}
+            attempts = [(reader, self._reader_label(reader))]
+            for params, label in attempts:
+                io = {"in": [str(batch[i][1]) for i in todo], "out": [str(tmps[i]) for i in todo]}
+                self.failed = []
+                ok = self.run_topp("FileConverter", io, custom_params=params)
+                failed = set(self.failed) if (not ok and self.failed) else (set(range(len(todo))) if not ok else set())
+                for j, i in enumerate(todo):
+                    if j not in failed and tmps[i].exists():
+                        labels[i] = label
+                todo = [i for i in todo if i not in labels]
+                if not todo:
+                    break
+                fallback = self.thermo_fallback_args() if reader and len(attempts) == 1 else {}
+                if fallback:
+                    # The built-in reader needs a .NET 8 or newer runtime,
+                    # which a source install on Windows may lack.
+                    self.logger.log(
+                        "WARNING: The built-in Thermo reader could not convert "
+                        + ", ".join(Path(batch[i][1]).name for i in todo)
+                        + " (it needs a .NET 8 or newer runtime); trying FileConverter's default "
+                        "reader (ThermoRawFileParser), whose mzML differs slightly. The file "
+                        "is kept; delete it to convert it again once .NET is installed.",
+                        0,
+                    )
+                    attempts.append((fallback, self.FALLBACK + self._reader_label(fallback)))
+            for i in todo:
+                self.logger.log(f"ERROR: Could not convert {Path(batch[i][1]).name} to mzML.", 0)
+            # Files that converted are kept even when another one failed, so a
+            # second start converts only the failed ones.
+            for i in sorted(labels):
+                _, f, out = batch[i]
+                os.replace(tmps[i], out)
+                Path(out_dir, f".{out.name}.reader").write_text(labels[i], encoding="utf-8")
+                # The report follows the mzML back to the file it came from
+                self.progress.record_alias(str(out), str(tmps[i]))
+        return not todo

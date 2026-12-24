@@ -113,6 +113,10 @@ Both Traefik and nginx attach a per-host `stroute` sticky cookie to bind a user 
 ### Namespace
 All resources deploy into the shared `openms` namespace (`namespace: openms` in `k8s/base/kustomization.yaml`). The Namespace object itself is cluster configuration, like the storage tier: no app's deployment carries it, so no app's Argo CD project needs to allow a cluster-scoped kind, and no two apps can take it over from each other. On the OpenMS cluster it is kept with the rest of the cluster configuration, with the Pod Security labels `warn` and `audit` at `baseline` (never `enforce`, since every app shares it). On a cluster of your own, create it once before the first app with `kubectl create namespace openms`.
 
+Every container in `k8s/base` sets a `securityContext`: no privilege escalation, the runtime's default seccomp profile, and all Linux capabilities dropped except those it needs by name. The app containers (Streamlit, the RQ workers, the sync service, `seed-demos`) run as uid and gid 1000 (`runAsNonRoot`) with no capabilities; the image's TOPP tools and conda environment are readable by any user, and `HOME` is `/tmp`. The image itself runs as uid 1000, so the two containers that need root name it (`runAsUser: 0`) and keep only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, because they change file owners on the shared volume: the `own-workspaces` init container of each Deployment, which hands the workspace volume to uid 1000 once (everything not owned by it, the top folder last, so its owner marks the hand-over as done and later starts only stat it), and the nightly cleanup, which also hands over files a pod of an earlier release wrote as root during an update. Redis keeps `CHOWN`, `SETGID` and `SETUID`, whose entrypoint switches to the redis user. A container added in an overlay or an app should do the same; `tests/test_k8s_security_context.py` checks the base.
+
+The deployment's settings (`settings-overrides.json` from the ConfigMap) are merged into the image's `settings.json` by the `settings` init container, which writes the result to an `emptyDir` that the app container mounts over `/app/settings.json`, so the app's user needs no write access to `/app`. The first start after this change walks the whole workspace volume once while `own-workspaces` runs; on a large volume that holds the new pods in `Init` for a while, and the old pods keep serving until it is done.
+
 ### `configmap.yaml`
 `streamlit-config` ConfigMap holding `settings-overrides.json`, merged into the app's `settings.json` at pod startup. Currently sets `online_deployment: true`.
 
@@ -121,6 +125,9 @@ Redis Deployment (1 replica, `redis:7.4.12-alpine`) + ClusterIP Service on port 
 
 ### `redis-networkpolicy.yaml`
 NetworkPolicy that admits connections to Redis on 6379 only from this app's `streamlit`, `rq-worker` and `sync` pods. The overlay's `commonLabels` add `app: <slug>` to both selectors, so other apps in the shared `openms` namespace cannot reach it. The kind integration test checks both directions. It needs a CNI that enforces NetworkPolicy (kindnet does from kind v0.24); on one that does not, the policy is ignored and Redis stays reachable as before.
+
+### `app-networkpolicy.yaml`
+NetworkPolicies for the app's own pods: the Streamlit pods accept connections only on 8501 and the sync pods only on 8502, the ports their Services serve; the RQ workers and the nightly cleanup serve nothing and accept no connections. Outgoing connections are not limited. Like the Redis policy, each selector gets `app: <slug>` from the overlay, and a CNI that does not enforce NetworkPolicy ignores them. A container added in an overlay that serves a new port needs it added here; `tests/test_k8s_network_policy.py` checks that every pod of the base is covered and that the allowed ports match its Service.
 
 ### `workspace-pvc.yaml`
 PersistentVolumeClaim `workspaces-manila-pvc`:

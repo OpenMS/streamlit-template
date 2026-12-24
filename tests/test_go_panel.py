@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 
-# polars comes with the apps (openms-insight), not with the template
+# polars comes with openms-insight (requirements.txt)
 pl = pytest.importorskip("polars")
 
 from src.viz import go_panel

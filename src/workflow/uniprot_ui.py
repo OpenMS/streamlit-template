@@ -58,6 +58,14 @@ def _select(ui, key: str, path: Path, target: dict) -> None:
     st.session_state.pop(f"{ui.parameter_manager.param_prefix}{key}", None)
 
 
+def _add_ups(extra_key: str) -> None:
+    """Add the UPS1/UPS2 proteins to the accessions typed so far."""
+    typed = st.session_state.get(extra_key, "").strip()
+    known = set(typed.replace(",", " ").split())
+    new = [a for a in uniprot.UPS_STANDARD if a not in known]
+    st.session_state[extra_key] = " ".join(([typed] if typed else []) + new)
+
+
 def is_uniprot_file(path) -> bool:
     """Whether a file was downloaded by this widget (named after its proteome)."""
     return bool(path) and isinstance(path, str) and re.match(r"UP\d{9,}_", Path(path).name) is not None
@@ -148,17 +156,39 @@ def proteome_download(ui, key: str, name: str = "", heading: bool = True, button
         "Isoforms", value=False, key=f"{state}-isoforms",
         help="Add the alternative isoforms of reviewed entries as entries of their own.",
     )
+    extra_key = f"{state}-extra"
+    st.text_area(
+        "Also add these proteins (UniProt accessions)", key=extra_key, height=68,
+        placeholder="e.g. P02768 P00915, the spike-in or standard proteins of the samples",
+        help="Proteins from another organism that are in the samples on purpose, such as a "
+             "spike-in standard. Without them their peptides are not identified, or only as "
+             "contaminants.",
+    )
+    st.button(
+        f"➕ UPS1/UPS2 standard ({len(uniprot.UPS_STANDARD)} human proteins)",
+        key=f"{state}-ups", on_click=_add_ups, args=(extra_key,),
+        help="The proteins of the Sigma-Aldrich UPS1 and UPS2 standards, a common spike-in "
+             "of benchmark datasets.",
+    )
+    try:
+        extra = uniprot.parse_accessions(st.session_state.get(extra_key, ""))
+    except ValueError as e:
+        st.error(str(e))
+        return
     query = uniprot.fasta_query(upid, reviewed_only)
     try:
         count = _count(query)
     except uniprot.UniProtError:
         count = None
-    filename = uniprot.fasta_filename(proteome, reviewed_only, isoforms)
+    filename = uniprot.fasta_filename(proteome, reviewed_only, isoforms, len(extra))
     if count == 0:
         st.warning("This proteome has no reviewed entries. Choose all proteins instead.")
         return
     if count is not None:
-        st.caption(f"{count:,} proteins{' plus isoforms' if isoforms else ''} as `{filename}`.")
+        more = f" and {len(extra)} more" if extra else ""
+        st.caption(
+            f"{count:,} proteins{' plus isoforms' if isoforms else ''}{more} as `{filename}`."
+        )
 
     if st.button(button or f"⬇️ Add to **{name}** files", type="primary", key=f"{state}-download"):
         files_dir.mkdir(parents=True, exist_ok=True)
@@ -169,15 +199,28 @@ def proteome_download(ui, key: str, name: str = "", heading: bool = True, button
             fraction = min(n_entries / count, 1.0) if count else 0.0
             bar.progress(fraction, text=f"{n_entries:,} proteins, {_format_size(n_bytes)}")
 
+        # Written beside the file and moved over it only once complete, so a
+        # failed download never removes a database picked earlier
+        staging = dest.with_name(f".{dest.name}.new")
         try:
-            n_entries = uniprot.download_fasta(query, dest, isoforms=isoforms, progress=progress)
+            n_entries = uniprot.download_fasta(query, staging, isoforms=isoforms, progress=progress)
+            missing = []
+            if extra:
+                bar.progress(1.0, text=f"Adding {len(extra)} more proteins…")
+                added, missing = uniprot.add_entries(extra, staging)
+                n_entries += added
         except uniprot.UniProtError as e:
             bar.empty()
+            staging.unlink(missing_ok=True)
             st.error(str(e))
             return
+        staging.replace(dest)
         bar.empty()
         _select(ui, key, dest, target)
-        st.session_state[f"{state}-done"] = f"Added `{filename}` with {n_entries:,} proteins."
+        done = f"Added `{filename}` with {n_entries:,} proteins."
+        if missing:
+            done += f" UniProt has no entry {', '.join(missing)}."
+        st.session_state[f"{state}-done"] = done
         st.rerun()
 
     done = st.session_state.pop(f"{state}-done", None)

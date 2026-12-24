@@ -75,7 +75,12 @@ pick() {
 if [[ $platform == windows ]]; then
   if [[ -n "${local_asset:-}" ]]; then
     asset=$local_asset
-    unzip -q "$dl/$asset" -d "$dl/root"
+    # Git for Windows no longer ships unzip on every runner image; 7-Zip is on all of them.
+    if command -v unzip >/dev/null; then
+      unzip -q "$dl/$asset" -d "$dl/root"
+    else
+      7z x -y -bd -o"$(cygpath -w "$dl/root")" "$(cygpath -w "$dl/$asset")" >/dev/null
+    fi
     pkg=$(dirname "$(find "$dl/root" -maxdepth 3 -type d -name bin -path '*openms-package/bin' | head -n 1)")
   else
     # CPack names the Windows installer OpenMS-<version>-Win64.exe.

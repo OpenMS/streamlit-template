@@ -96,7 +96,8 @@ def _segmented(at, key):
 
 
 def _choose(at, key, value):
-    _segmented(at, key).set_value([value])
+    # A single-select segmented control takes the option itself.
+    _segmented(at, key).set_value(value)
     return at.run()
 
 

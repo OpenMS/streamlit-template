@@ -117,6 +117,7 @@ class RunProgress:
         parallel: int = 1,
         provenance: Optional[dict] = None,
         allow_failed: bool = False,
+        kind: str = "",
     ) -> int:
         """Record a tool call with one entry per label; returns the step index.
 
@@ -124,6 +125,8 @@ class RunProgress:
         input file was processed (``src/workflow/processing_report.py``):
         ``{"kind": "topp"|"python", "program", "version", "params",
         "io": [{"inputs": [...], "outputs": [...]}, one per label]}``.
+        ``kind`` "download" marks the wait for files an import is still
+        downloading: shown on the Run page, left out of the report.
         """
 
         def change(state):
@@ -143,6 +146,8 @@ class RunProgress:
                 step["provenance"] = provenance
             if allow_failed:
                 step["allow_failed"] = True
+            if kind:
+                step["kind"] = kind
             state["steps"].append(step)
             return len(state["steps"]) - 1
 
