@@ -1010,7 +1010,7 @@ def experiment_state(
     of that component's own table, say) is listed in ``private`` with the
     component's name as ``owner``: it is then kept apart for that component,
     while every other identifier stays shared. Needs ``openms-insight``, which
-    the template does not install.
+    the template's requirements.txt pins.
     """
     from openms_insight import StateManager  # pylint: disable=import-outside-toplevel
 

@@ -29,8 +29,7 @@ risk and lets GitHub merge the low-risk class once the required checks pass.
     the checks do not cover).
 - `.github/dependabot.yml` raises a `>=` lower bound only when the new version
   no longer satisfies it (`increase-if-necessary`), and ignores versions
-  Streamlit does not allow (`cachetools`, `pillow`, `watchdog` at their next
-  major); drop an `ignore` entry when a Streamlit upgrade lifts the cap.
+  Streamlit does not allow (see *Blocked updates* below).
 - `.github/workflows/template-sync.yml` sets a sync PR without any conflict to
   auto-merge with a **merge commit** (never squash, or the next sync conflicts
   on the same lines). A sync that resolved app-owned conflicts is left for a
@@ -39,6 +38,57 @@ risk and lets GitHub merge the low-risk class once the required checks pass.
   checks**. Without them GitHub would merge before any test ran, so they log a
   notice and leave the PR alone.
 - `.github/CODEOWNERS` requests the owner's review on full-review paths.
+
+## Blocked updates
+
+Some updates cannot be installed until something else moves. They are listed
+here, each with what blocks it, and checked again whenever that blocker is
+updated (a Streamlit update, a Python update).
+
+**Capped by Streamlit.** Streamlit 1.68.0 requires these packages below the
+version given; `.github/dependabot.yml` ignores everything from there on, so no
+PR that can never install is opened. `tests/test_dependabot_caps.py` reads the
+pinned Streamlit's own requirements: when a Streamlit update raises, adds or
+drops a cap, the test fails until the ignore list follows. The test does not
+read this table: update it by hand together with the ignore list.
+
+| Package | Pinned | Blocked from | Blocked by |
+|---|---|---|---|
+| altair | 6.4.0 | 7 | streamlit 1.68.0 |
+| anyio | 4.16.0 | 5 | streamlit 1.68.0 |
+| click | 8.5.1 | 9 | streamlit 1.68.0 |
+| itsdangerous | 2.2.0 | 3 | streamlit 1.68.0 |
+| numpy | 2.4.6 | 3 | streamlit 1.68.0 |
+| pandas | 2.2.3 | 4 | streamlit 1.68.0 |
+| pillow | 12.3.0 | 14 | streamlit 1.68.0 |
+| protobuf | 7.37.0 | 8 | streamlit 1.68.0 |
+| pyarrow | 26.0.1 | 27 | streamlit 1.68.0 |
+| pydeck | 0.9.3 | 1 | streamlit 1.68.0 |
+| python-multipart | 0.0.37 | 1 | streamlit 1.68.0 |
+| requests | 2.34.2 | 3 | streamlit 1.68.0 |
+| starlette | 1.11.2 | 2 | streamlit 1.68.0 |
+| typing-extensions | 4.16.0 | 5 | streamlit 1.68.0 |
+| uvicorn | 0.58.0 | 1 | streamlit 1.68.0 |
+| watchdog | 6.0.0 | 8 | streamlit 1.68.0 |
+| websockets | 17.4 | 18 | streamlit 1.68.0 |
+
+**Blocked by something else.** Checked again when the blocker named here
+moves.
+
+| Package | Pinned | Blocked from | Blocked by |
+|---|---|---|---|
+| contourpy (on Python 3.11) | 1.3.1 | 1.4.0 | contourpy 1.4.0 needs Python 3.12; apps that keep 3.11 in `.python-version` get the 1.3.1 line (`; python_version < "3.12"`). Drop that line once no app is on 3.11. |
+
+**Python.** Dependabot does not update Python itself. The app's Python is the
+minor version in `.python-version` (app-owned; the template has 3.12), which
+CI, the Docker images and the desktop apps read. Every Tuesday
+`python-release.yml` tries the newer stable Pythons with uv, newest first, and
+opens one `python-release` PR moving `.python-version` to the newest one the
+app's requirements install on from wheels. The run's summary and the PR list
+the newer versions that do not install yet and the package that blocks each.
+An app that has to stay on its Python (one of its pins has no wheel for a
+newer one) sets `ci.python_release: false` in app.yaml and says why in its
+`.python-version` commit.
 
 ## One-time setup per repository
 

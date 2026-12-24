@@ -1,7 +1,7 @@
 """OpenMS-Insight image downloads follow the sidebar's "image export format".
 
 page_setup() hands the selectbox value to openms_insight.set_image_format().
-The template does not depend on openms-insight, so the package is replaced
+The installed openms-insight is replaced
 here by a fake module in ``sys.modules`` (restored by monkeypatch after each
 test), and the call must be a no-op when the package is missing or is a
 release without set_image_format.
@@ -19,6 +19,12 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parents[1]  # AppTest resolves relative paths against the caller from Streamlit 1.55 on
 
 PAGE = str(ROOT / "content" / "file_upload.py")
+
+# The example app's upload page. An app that replaced the example has no such
+# page and gets this test through the template sync, so it is skipped there.
+pytestmark = pytest.mark.skipif(
+    not Path(PAGE).exists(), reason="the example app's upload page is not part of this app"
+)
 
 
 @pytest.fixture

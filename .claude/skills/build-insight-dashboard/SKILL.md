@@ -21,20 +21,18 @@ component lacks is an OpenMS-Insight change, not a workaround in the page
 
 ## 1. Link graph
 
-**Establish Insight before you map anything.** It is a dependency of the app you
-are building, never of the template — so put it in the app's own
-`requirements.txt`, sync the app's venv, and confirm the import:
+**Establish Insight before you map anything.** It is a dependency of the
+template, pinned in its `requirements.txt`, so an app made from it has it once
+its venv is synced from that file. Confirm the import:
 
 ```
-ensure   openms-insight>=0.2.0 in <app>/requirements.txt
-sync     the app's .venv from that file
+sync     the app's .venv from requirements.txt (and requirements-app.txt)
 verify   python -c "import openms_insight"
 ```
 
 **Verify by importing, not by assuming.** A run wrote a whole dashboard without
 ever checking, on a machine where the package was absent, because nothing here
-told it to look. The framework had no install step at all: the package is not in
-the template's `requirements.txt` and no skill in the chain added it, so it
+told it to look. At that time the package was not in the template's `requirements.txt`, so it
 worked only where a venv happened to carry it already.
 
 Then read `OUTPUTS` and map each `role` to its component. **This is a lookup, not

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-# polars and openms_insight come with the apps, not with the template
+# polars and openms_insight come with openms-insight in requirements.txt
 pl = pytest.importorskip("polars")
 
 from src.viz import comparison_steps, heatmap, pca, plumbing, series, volcano

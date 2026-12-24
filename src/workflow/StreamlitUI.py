@@ -56,7 +56,7 @@ from src.workflow.InputFolders import (
     suggest_groups,
 )
 from src.workflow.ExperimentalDesign import (
-    align_design,
+    apply_design,
     check_design,
     design_path,
     load_design,
@@ -2651,7 +2651,9 @@ class StreamlitUI(DescribeMixin):
         Edits are saved to ``<workflow_dir>/experimental-design.tsv`` in the
         OpenMS design format, so ``execution()`` can pass that file to a TOPP
         tool's ``-design`` or read it with ``ExperimentalDesign.load_design()``.
-        A design.tsv (one- or two-table) or SDRF file can be imported, and
+        A design.tsv (one- or two-table), an SDRF file, MaxQuant's experimental
+        design template or a table with File and Condition columns can be
+        imported (files matched by name, else by stem), and
         spreadsheet cells can be pasted into the table. Inconsistencies such as
         missing fractions are shown as notices, not errors.
 
@@ -2733,27 +2735,38 @@ class StreamlitUI(DescribeMixin):
             st.session_state[version_key] += 1
 
         uploaded = st.file_uploader(
-            "Import design.tsv or SDRF",
-            type=["tsv", "txt", "sdrf"],
+            "Import a design",
+            type=["tsv", "txt", "sdrf", "csv"],
             key=f"{version_key}-import",
-            help="An OpenMS experimental design (one- or two-table) or an SDRF file. "
-            "Files are matched by name; files it does not list keep their current row.",
+            help="An OpenMS experimental design (design.tsv, one- or two-table), an SDRF file, "
+            "MaxQuant's experimental design template (Name, Fraction, Experiment), or a table "
+            "with File and Condition columns (Replicate and Fraction optional), tab- or "
+            "comma-separated. Files are matched by name, else by name without extension, so "
+            "a design listing run.raw applies to run.mzML; files it does not list keep their row.",
         )
         applied_key = f"{version_key}-applied"
+        unknown_key = f"{version_key}-unknown"
         if uploaded is not None and st.session_state.get(applied_key) != uploaded.file_id:
             st.session_state[applied_key] = uploaded.file_id
+            st.session_state.pop(unknown_key, None)
             try:
                 imported = read_design(uploaded.getvalue())
-            except (ValueError, KeyError, pd.errors.ParserError) as e:
+            except (ValueError, KeyError, UnicodeDecodeError, pd.errors.ParserError) as e:
                 st.error(f"Could not read {uploaded.name}: {e}")
             else:
-                listed = set(imported["file"])
-                kept = stored[~stored["file"].isin(listed)]
-                stored = align_design(pd.concat([imported, kept]), files)
-                matched = len(listed & set(stored["file"]))
+                stored, matched, unknown = apply_design(stored, imported, files)
                 save_design(self.workflow_dir, stored, files)
                 st.session_state[version_key] += 1
+                if unknown:
+                    st.session_state[unknown_key] = unknown
                 st.toast(f"Imported the design of {matched} of {len(files)} file(s)")
+        if st.session_state.get(unknown_key):
+            unknown = st.session_state[unknown_key]
+            st.info(
+                f"The imported design lists {len(unknown)} file(s) that are not selected: "
+                f"{', '.join(unknown[:5])}{' …' if len(unknown) > 5 else ''}.",
+                icon="ℹ️",
+            )
 
         editor_key = f"{version_key}-{st.session_state[version_key]}"
         base = editor_table(
