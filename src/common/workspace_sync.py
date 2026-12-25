@@ -37,7 +37,8 @@ import pandas as pd
 import streamlit as st
 
 from src.common.developer import is_developer
-from src.sync import client, server, tokens
+from src.sync import client, tokens
+from src.sync import settings as sync_config
 from src.sync import runs as sync_runs
 
 
@@ -84,14 +85,14 @@ _WATCH_INTERVAL = 30
 def sync_enabled() -> bool:
     """Whether this session shows workspace sync (``developer_only``: after unlocking)."""
     settings = st.session_state.settings
-    cfg = server.sync_settings(settings)
+    cfg = sync_config.sync_settings(settings)
     if not (cfg["enabled"] and settings.get("enable_workspaces")):
         return False
     return not cfg["developer_only"] or is_developer()
 
 
 def _settings() -> dict:
-    return server.sync_settings(st.session_state.settings)
+    return sync_config.sync_settings(st.session_state.settings)
 
 
 def _size(n: float) -> str:
@@ -718,7 +719,7 @@ def _sidebar_panel(workspace: Path, link: dict) -> None:
 @st.fragment(run_every=5.0)
 def _online_panel(workspace: Path) -> None:
     """Online: whether a desktop app is linked, and the uploads arriving."""
-    uploads = server.incoming(workspace.parent, workspace.name)
+    uploads = sync_config.incoming(workspace.parent, workspace.name)
     linked = tokens.active_count(workspace.parent, workspace.name)
     active = [u for u in uploads if u["active"]]
     if active:
