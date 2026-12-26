@@ -118,7 +118,7 @@ six==1.17.0
     # via python-dateutil
 starlette==1.11.2
     # via streamlit
-streamlit==1.68.0
+streamlit==1.69.0
     # via
     #   src (pyproject.toml)
     #   streamlit-js-eval
