@@ -82,7 +82,7 @@ pillow==12.3.0
     #   streamlit
 plotly==7.2.0
     # via src (pyproject.toml)
-protobuf==7.37.0
+protobuf==7.37.1
     # via streamlit
 psutil==7.2.2
     # via src (pyproject.toml)
