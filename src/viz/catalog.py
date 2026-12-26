@@ -92,6 +92,8 @@ _ENTRIES = [
      'The measured spectrum of the picked PSM above, the spectrum predicted for its peptide mirrored below, the matched fragments labelled on both.'),
     ('precursor_mass_error', 'identification', 'Precursor mass error', 'settings',
      'How the precursor mass errors (ppm) of the PSMs are distributed, targets and decoys apart.'),
+    ('identifications_by_qvalue', 'identification', 'Identifications by q-value cutoff', 'settings',
+     'Target PSMs and distinct peptides passing each q-value cutoff from 0 up to a limit, the run\'s FDR marked: what a stricter cutoff costs and a looser one would gain.'),
     ('protein_table', 'identification', 'Protein table', 'settings',
      'The identified proteins with their coverage, peptide and PSM counts and the replicates they were found in; contaminants hidden by a toggle, a search over accession, gene and name. A click picks the protein.'),
     ('protein_peptides', 'identification', 'Peptides of a protein', 'settings',
