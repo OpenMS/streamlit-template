@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from . import reasons
+
 REPORT_NAME = "processing-report"
 
 _VERSION = re.compile(r'<ITEM\s+name="version"\s+value="([^"]*)"')
@@ -203,7 +205,7 @@ def build_report(
         version = prov.get("version") or ""
         if prov.get("kind") == "python":
             version = version or "Python script"
-        if program and prov:
+        if program and prov and prov.get("kind") != "assistant":
             software.setdefault(program, version)
         entry = {
             "number": number,
@@ -217,6 +219,8 @@ def build_report(
             "duration": _duration(step.get("started"), step.get("ended")),
             "commands": len(files),
             "recorded": bool(prov),
+            "by_assistant": prov.get("by") == "assistant",
+            "note": prov.get("note") or "",
         }
         steps.append(entry)
         for index, io in enumerate(prov.get("io") or []):
@@ -249,6 +253,7 @@ def build_report(
     env = progress.get("environment") or {}
     labels = setting_labels or {}
     settings = {labels.get(k, k): v for k, v in _settings(params or {}).items()}
+    why, why_by, chosen = reasons.for_report(params, labels)
     run = run or {}
     return {
         "title": f"Processing report: {run.get('name') or workflow or app_name}",
@@ -265,12 +270,18 @@ def build_report(
             if isinstance((params or {}).get("_follow_up"), dict) else "",
             "reused": list(((params or {}).get("_follow_up") or {}).get("kept") or [])
             if isinstance((params or {}).get("_follow_up"), dict) else [],
+            "question": run.get("question", ""),
+            "summary": run.get("summary", ""),
+            "by_assistant": run.get("by") == "assistant",
+            "why": why,
+            "why_by": why_by,
         },
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "started": _fmt_time(progress.get("started")),
         "environment": env,
         "software": [{"name": k, "version": v} for k, v in software.items()],
         "settings": settings,
+        "setting_reasons": chosen,
         "inputs": [{"name": n, "calls": inputs[n], "notes": notes.get(n, [])} for n in order],
         "steps": steps,
     }
@@ -316,6 +327,10 @@ def report_for(workflow_dir: Path, run_id: Optional[str] = None, settings: Optio
     # A report kept with a result (keep_report) names the workflow it came from
     source = _kept_source(workflow_dir)
     slug = source.get("workflow") or workflow_dir.name
+    based_on = (run or {}).get("based_on") or {}
+    if isinstance(based_on, dict) and based_on.get("path"):
+        # An analysis built on a workflow's run keeps that workflow's settings
+        slug = Path(based_on["path"]).parts[0]
     prefix = f"{slug}-param-"
     return build_report(
         progress,
@@ -401,6 +416,12 @@ def _summary_lines(report: dict) -> List[List[str]]:
         rows.append(["Run", run["name"]])
     if run["status"]:
         rows.append(["Status", run["status"]])
+    if run.get("by_assistant"):
+        rows.append(["Done by", "the AI assistant, step by step (each step says why)"])
+    if run.get("question"):
+        rows.append(["Question", run["question"]])
+    if run.get("why"):
+        rows.append([f"Why ({_who(run.get('why_by'))})", run["why"]])
     if run.get("follows"):
         rows.append(["Settings from", run["follows"] + (f" ({run['follow_note']})" if run.get("follow_note") else "")])
     if run.get("reused"):
@@ -417,6 +438,14 @@ def _summary_lines(report: dict) -> List[List[str]]:
     return [r for r in rows if r[1]]
 
 
+def _who(by: str) -> str:
+    return "the AI assistant" if by == "assistant" else (by or "as given")
+
+
+def _chosen_title(report: dict) -> str:
+    return f"Settings {_who(report['run'].get('why_by') or 'assistant')} chose"
+
+
 def _call_text(call: dict) -> str:
     text = f"{call['tool']}"
     if call["with"]:
@@ -429,6 +458,8 @@ def to_markdown(report: dict) -> str:
     md = [f"# {report['title']}", ""]
     md += _table(["", ""], _summary_lines(report))
     md.append("")
+    if report["run"].get("summary"):
+        md += ["## Summary", "", report["run"]["summary"], ""]
     if not report["steps"]:
         md += ["No tool calls were recorded for this run.", ""]
         return "\n".join(md)
@@ -440,6 +471,10 @@ def to_markdown(report: dict) -> str:
     if report["settings"]:
         md += ["## Settings", ""]
         md += _table(["Setting", "Value"], [[k, v] for k, v in report["settings"].items()])
+        md.append("")
+    if report.get("setting_reasons"):
+        md += [f"## {_chosen_title(report)}", ""]
+        md += _table(["Setting", "Value", "Why"], report["setting_reasons"])
         md.append("")
 
     md += ["## Input files", "",
@@ -467,8 +502,12 @@ def to_markdown(report: dict) -> str:
         if step["duration"]:
             facts.append(f"Time: {step['duration']}")
         md += [" · ".join(facts), ""]
+        if step.get("note"):
+            md += [f"_{'The AI assistant: ' if step.get('by_assistant') else ''}{step['note']}_", ""]
         if step["params"]:
             md += _table(["Parameter", "Value"], [[k, v] for k, v in step["params"].items()])
+        elif step["kind"] == "assistant":
+            pass
         elif step["recorded"]:
             md += ["All parameters at their defaults."]
         else:
@@ -520,6 +559,8 @@ def to_pdf(report: dict) -> Optional[bytes]:
 
     story = [Paragraph(escape(report["title"]), styles["Title"]),
              table(None, _summary_lines(report), [0.25, 0.75]), Spacer(1, 6 * mm)]
+    if report["run"].get("summary"):
+        story += [Paragraph("Summary", styles["Heading2"]), p(report["run"]["summary"])]
     if not report["steps"]:
         story.append(p("No tool calls were recorded for this run."))
     else:
@@ -528,6 +569,9 @@ def to_pdf(report: dict) -> Optional[bytes]:
         if report["settings"]:
             story += [Paragraph("Settings", styles["Heading2"]),
                       table(["Setting", "Value"], [[k, v] for k, v in report["settings"].items()], [0.4, 0.6])]
+        if report.get("setting_reasons"):
+            story += [Paragraph(escape(_chosen_title(report)), styles["Heading2"]),
+                      table(["Setting", "Value", "Why"], report["setting_reasons"], [0.3, 0.2, 0.5])]
         story += [Paragraph("Input files", styles["Heading2"]),
                   p("Every tool that worked on each input file, in order. A tool call that took several "
                     "files at once is listed under each of them. The parameters of each call are listed "
@@ -551,9 +595,11 @@ def to_pdf(report: dict) -> Optional[bytes]:
                 facts.append(f"Time: {step['duration']}")
             part = [Paragraph(escape(f"Step {step['number']}: {step['tool']}"), styles["Heading3"]),
                     p(" · ".join(facts), small)]
+            if step.get("note"):
+                part.append(p(("The AI assistant: " if step.get("by_assistant") else "") + step["note"], small))
             if step["params"]:
                 part.append(table(["Parameter", "Value"], [[k, v] for k, v in step["params"].items()], [0.45, 0.55]))
-            else:
+            elif step["kind"] != "assistant":
                 part.append(p("All parameters at their defaults." if step["recorded"]
                               else "Parameters were not recorded for this call.", small))
             story.append(KeepTogether(part[:2]))

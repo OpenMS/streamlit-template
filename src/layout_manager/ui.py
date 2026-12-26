@@ -13,6 +13,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 import streamlit as st
 import streamlit.components.v1 as st_components
 
+from src.workflow.annotations import annotating
+
 from src.layout_manager.layout import (
     ANNOTATIONS_PREFIX,
     MAX_COLUMNS,
@@ -162,7 +164,11 @@ def render_layout(
                 if renderer is None:
                     st.info(f"{label} is not available here.")
                 else:
-                    renderer()
+                    # Inside the experiment's annotation block (the standard
+                    # Viewer opens one per dataset), each component keeps its
+                    # labels and notes in a folder named after it
+                    with annotating(None, name):
+                        renderer()
 
 
 def missing_note(label: str, missing: Sequence[str], analyses: Optional[Dict[str, Any]],

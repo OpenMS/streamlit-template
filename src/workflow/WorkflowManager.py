@@ -12,6 +12,7 @@ from .RunManager import RunManager, FINISHED, FAILED, CANCELLED, RUNNING, FOLLOW
 from .pid_files import reap
 from .process_state import local_workflow_running, owned_workflow_running, pid_markers, prune_exited_marker, register_process_marker, signal_owned_process
 from .file_lock import file_lock
+from .start import APP_ROOT, RUN_WORKFLOW
 import multiprocessing
 import streamlit as st
 import shutil
@@ -20,18 +21,10 @@ import sys
 import uuid
 import traceback
 
-# The app folder, which holds src/. Put first on sys.path in the workflow
-# process (see _start_workflow_local).
-_APP_ROOT = str(Path(__file__).resolve().parents[2])
-
-# Runs one workflow in its own interpreter: argv is the app folder, then the
-# arguments of execute_workflow, the function the queue worker runs.
-_RUN_WORKFLOW = (
-    "import sys\n"
-    "sys.path.insert(0, sys.argv[1])\n"
-    "from src.workflow.tasks import execute_workflow\n"
-    "execute_workflow(*sys.argv[2:])\n"
-)
+# The workflow process every start runs (src/workflow/start.py, shared with
+# the desktop sync and an AI assistant).
+_APP_ROOT = APP_ROOT
+_RUN_WORKFLOW = RUN_WORKFLOW
 
 class WorkflowManager:
     # Keep every run as its own named result set in <workflow_dir>/runs/<id>/
@@ -411,6 +404,13 @@ class WorkflowManager:
             # Windows only, where multiprocessing starts a fresh interpreter.
             workflow_process = multiprocessing.Process(target=self.workflow_process)
             workflow_process.start()
+            self.executor.pid_dir.mkdir(exist_ok=True)
+            try:
+                Path(self.executor.pid_dir, str(workflow_process.pid)).touch()
+            except FileNotFoundError:
+                return
+            if not workflow_process.is_alive():
+                shutil.rmtree(self.executor.pid_dir, ignore_errors=True)
         else:
             args = [str(self.workflow_dir), self.__class__.__name__, self.__class__.__module__]
             if self.multi_run:
