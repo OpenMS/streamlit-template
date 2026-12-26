@@ -92,7 +92,7 @@ pydeck==0.9.3
     # via streamlit
 pyopenms==3.6.0
     # via src (pyproject.toml)
-pyopenms-viz==1.0.0
+pyopenms-viz==1.2.0
     # via src (pyproject.toml)
 pyparsing==3.3.3
     # via matplotlib
