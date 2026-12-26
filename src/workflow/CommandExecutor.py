@@ -15,6 +15,7 @@ from .vendor_files import (
 )
 from .progress import RunProgress, read_progress, failure_context, OUTPUT_TAIL
 from .processing_report import command_io, report_params
+from .command_lines import PARAMS_FILE
 from collections import deque
 import sys
 import importlib.util
@@ -569,6 +570,8 @@ class CommandExecutor:
                 "version": self.parameter_manager.tool_version(tool),
                 "params": report_params({**merged_params, **custom_params}),
                 "io": command_io(input_output, len(commands)),
+                # The command lines as run, for a run's script (command_lines.py)
+                "commands": commands,
             },
             allow_failed=allow_failed,
         )
@@ -719,6 +722,10 @@ class CommandExecutor:
                         "params": report_params({k: v for k, v in defaults.items()
                                                 if k not in input_output and v != script_defaults.get(k)}),
                         "io": command_io({k: [v] for k, v in io.items()}, 1),
+                        # The parameters file is temporary: keep its content, so a
+                        # run's script (command_lines.py) can write it again
+                        "commands": [[sys.executable, str(Path(path).resolve()), PARAMS_FILE]],
+                        "params_file": defaults,
                     },
                 )
                 return self.run_command(

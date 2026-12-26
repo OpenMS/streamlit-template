@@ -374,6 +374,19 @@ class RunManager:
             return  # a damaged progress.json: the ZIP goes without the report
         if text:
             zf.writestr(f"{REPORT_NAME}.md", text)
+        self._write_commands(zf, run_id)
+
+    def _write_commands(self, zf: zipfile.ZipFile, run_id: str) -> None:
+        """Add the run's command lines as a shell script (``command_lines.py``) to its ZIP."""
+        from .command_lines import SCRIPT_NAME, run_script
+
+        try:
+            name = (self.get(run_id) or {}).get("name") or run_id
+            script = run_script(self.workflow_dir, run_id, title=f'Run "{name}" of {self.workflow_dir.name}')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return
+        if script:
+            zf.writestr(SCRIPT_NAME, script)
 
     def import_zip(
         self, source, name: str = "", max_bytes: int = MAX_IMPORT_BYTES
