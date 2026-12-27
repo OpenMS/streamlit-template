@@ -82,7 +82,7 @@ pillow==12.3.0
     #   streamlit
 plotly==7.2.0
     # via src (pyproject.toml)
-protobuf==7.37.0
+protobuf==7.37.1
     # via streamlit
 psutil==7.2.2
     # via src (pyproject.toml)
@@ -92,9 +92,9 @@ pydeck==0.9.3
     # via streamlit
 pyopenms==3.6.0
     # via src (pyproject.toml)
-pyopenms-viz==1.0.0
+pyopenms-viz==1.2.0
     # via src (pyproject.toml)
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via matplotlib
 python-dateutil==4.0.0
     # via
@@ -118,13 +118,13 @@ six==1.17.0
     # via python-dateutil
 starlette==1.11.2
     # via streamlit
-streamlit==1.68.0
+streamlit==1.69.0
     # via
     #   src (pyproject.toml)
     #   streamlit-js-eval
 streamlit-js-eval==1.0.0
     # via src (pyproject.toml)
-tenacity==9.0.0
+tenacity==9.2.1
     # via plotly
 tornado==6.6.2
     # via src (pyproject.toml)
