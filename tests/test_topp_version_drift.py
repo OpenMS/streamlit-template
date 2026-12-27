@@ -264,14 +264,14 @@ def test_known_params_without_ini_is_none(tmp_path, monkeypatch):
 # --------------------- run_topp and parameters it lacks ---------------------
 
 
-def build_command(tmp_path, params_json, *, ini_items=None, custom_params=None):
+def build_command(tmp_path, params_json, *, ini_items=None, custom_params=None, tool=TOOL):
     workflow_dir = tmp_path / "wf"
     pm = ParameterManager(workflow_dir)
     params_json = dict(params_json)
     params_json.setdefault("max_threads", 1)
     pm.params_file.write_text(json.dumps(params_json))
     if ini_items is not None:
-        Path(pm.ini_dir, f"{TOOL}.ini").write_text(ini_xml(TOOL, ini_items))
+        Path(pm.ini_dir, f"{tool}.ini").write_text(ini_xml(tool, ini_items))
     (tmp_path / "settings.json").write_text(
         json.dumps({"online_deployment": False, "max_threads": {"local": 1, "online": 1}})
     )
@@ -283,7 +283,7 @@ def build_command(tmp_path, params_json, *, ini_items=None, custom_params=None):
     os.chdir(tmp_path)
     try:
         executor.run_topp(
-            TOOL, {"in": ["a.mzML"], "out": ["a.tsv"]}, custom_params=custom_params or {}
+            tool, {"in": ["a.mzML"], "out": ["a.tsv"]}, custom_params=custom_params or {}
         )
     finally:
         os.chdir(previous)
@@ -315,6 +315,23 @@ def test_custom_params_are_never_left_out(tmp_path, monkeypatch):
         tmp_path, {}, ini_items=NEW_ITEMS, custom_params={"ion_type": ["b", "y"]}
     )
     assert cmd[cmd.index("-ion_type") + 1: cmd.index("-ion_type") + 3] == ["b", "y"]
+
+
+@pytest.mark.parametrize("zero", [0, "0"])
+def test_comet_missed_cleavages_accepts_numeric_and_string_zero(tmp_path, monkeypatch, zero):
+    """Regression for #298: integer zero is a value, not an empty parameter."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    cmd, _ = build_command(
+        tmp_path,
+        {"CometAdapter": {"missed_cleavages": 1}},
+        tool="CometAdapter",
+        ini_items={"missed_cleavages": "int", "remove_precursor_peak": "string"},
+        custom_params={"missed_cleavages": zero, "remove_precursor_peak": "yes"},
+    )
+    assert cmd.count("-missed_cleavages") == 1
+    assert cmd[cmd.index("-missed_cleavages") + 1] == "0"
+    assert cmd[cmd.index("-remove_precursor_peak") + 1] == "yes"
+    assert all(isinstance(arg, str) for arg in cmd)
 
 
 # ------------------------- worker vs. page build ---------------------------
