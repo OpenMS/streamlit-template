@@ -8,7 +8,8 @@ usability-checks/run.sh [OUT_DIR] [APP ...]   # all apps in apps.json by default
 ```
 
 For each app `run.sh` shallow-clones the default branch, installs
-`requirements.txt` into a cached venv (`$VENV_DIR`, default `/tmp/venvs`),
+`requirements.txt`, `requirements-app.txt` and `requirements-nodeps.txt` (as the
+Dockerfiles do, with the Python of `.python-version`) into a cached venv (`$VENV_DIR`, default `/tmp/venvs`),
 starts Streamlit and runs `check.mjs`, which:
 
 - opens every page in the sidebar navigation twice: in a fresh workspace and in

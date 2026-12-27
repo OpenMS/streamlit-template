@@ -57,14 +57,20 @@ for app in "${APPS[@]}"; do
   if [ -z "${SKIP_LOCAL:-}" ] && [ -z "$local_failed" ]; then
     git -C "$src" log -1 --format='%H %cs %s' >"$appout/commit.txt"
     venv="$VENVS/$app"
-    [ -x "$venv/bin/python" ] || uv venv -q -p 3.11 "$venv" >>"$log" 2>&1
+    # The app's Python, as its Dockerfiles take it: .python-version, else 3.11.
+    pyver=$(tr -d '[:space:]' <"$src/.python-version" 2>/dev/null); pyver=${pyver:-3.11}
+    if [ -x "$venv/bin/python" ] && [ "$("$venv/bin/python" -c 'import sys;print("%d.%d"%sys.version_info[:2])')" != "$pyver" ]; then
+      rm -rf "$venv"
+    fi
+    [ -x "$venv/bin/python" ] || uv venv -q -p "$pyver" "$venv" >>"$log" 2>&1
     # The apps' images install with pip, which takes each package from whichever
     # index has the pinned version; uv's default stops at the first index that
     # lists the package (quantms-web adds the pytorch CPU index).
     # From the clone, as the Dockerfiles do: requirements.txt may name a local
     # wheel by a relative path (./dev-wheels/...).
-    if ! (cd "$src" && UV_HTTP_TIMEOUT=600 UV_INDEX_STRATEGY=unsafe-best-match VIRTUAL_ENV="$venv" uv pip install -q -r requirements.txt) >>"$log" 2>&1; then
-      echo '{"app":"'"$app"'","setupError":"installing requirements.txt failed (see setup.log)","pages":[],"scenarios":[],"failed":1}' >"$appout/results.json"
+    if ! (cd "$src" && UV_HTTP_TIMEOUT=600 UV_INDEX_STRATEGY=unsafe-best-match VIRTUAL_ENV="$venv" uv pip install -q -r requirements.txt $([ -f requirements-app.txt ] && echo -r requirements-app.txt) &&
+        if [ -f requirements-nodeps.txt ]; then UV_HTTP_TIMEOUT=600 UV_INDEX_STRATEGY=unsafe-best-match VIRTUAL_ENV="$venv" uv pip install -q --no-deps -r requirements-nodeps.txt; fi) >>"$log" 2>&1; then
+      echo '{"app":"'"$app"'","setupError":"installing the requirements failed (see setup.log)","pages":[],"scenarios":[],"failed":1}' >"$appout/results.json"
       local_failed=1
     fi
   fi
