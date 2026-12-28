@@ -21,7 +21,7 @@ import pandas as pd
 import polars as pl
 
 from src.viz.identification.charge_cleavage import short_name
-from src.viz.plumbing import as_polars
+from src.viz.plumbing import as_polars, group_colors
 
 COMPONENT = "SeriesPlot"
 BINS = 100  # retention time bins over the whole gradient
@@ -75,14 +75,16 @@ def _names(files: list[str]) -> dict[str, str]:
 
 
 def _lines(data, y: str, hover: pl.Expr, title: str, y_label: str, name: str, **overrides) -> dict:
-    frame = as_polars(data).filter(pl.col(y).is_not_null())
+    every = as_polars(data)
+    colors = group_colors(every["file"].unique().to_list())  # the same colour per file in both plots
+    frame = every.filter(pl.col(y).is_not_null())
     names = _names(sorted(frame["file"].unique().to_list()))
     frame = frame.with_columns(
         pl.format("{}<br>{}–{} min: {}", "file", pl.col("rt_start").round(1), pl.col("rt_end").round(1),
                   hover).alias("hover"),
     ).select("file", "rt", y, "hover")
     return dict(
-        data=frame, x_column="rt", y_column=y, series_column="file", series_names=names,
+        data=frame, x_column="rt", y_column=y, series_column="file", series_names=names, series_colors=colors,
         mode="lines", hover_column="hover", title=title, x_label="Retention time (min)", y_label=y_label,
         y_range_mode="nonnegative", show_legend=True, svg_filename=name,
     ) | overrides

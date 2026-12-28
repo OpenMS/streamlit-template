@@ -45,3 +45,12 @@ def test_settings_draw_one_line_per_file():
     ms2 = acq.ms2_settings(frame)
     assert ms2["data"].height == 4 and ms2["y_range_mode"] == "nonnegative"
     assert acq.has_tic(frame)
+
+
+def test_a_file_keeps_its_colour_when_it_has_no_ion_current():
+    spectra = _spectra()
+    spectra.loc[spectra["file"] == "a", "tic"] = None
+    frame = acq.summary(spectra, bins=2)
+    tic, ms2 = acq.tic_settings(frame), acq.ms2_settings(frame)
+    assert set(tic["data"]["file"]) == {"b"}
+    assert tic["series_colors"]["b"] == ms2["series_colors"]["b"] != ms2["series_colors"]["a"]
